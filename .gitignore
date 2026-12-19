@@ -1,0 +1,3 @@
+# Keep project notes local and publish only the root README.
+*.[mM][dD]
+!/README.md
