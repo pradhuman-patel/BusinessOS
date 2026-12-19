@@ -1,3 +1,15 @@
 # Keep project notes local and publish only the root README.
 *.[mM][dD]
 !/README.md
+
+node_modules/
+dist/
+.venv/
+__pycache__/
+.pytest_cache/
+*.sqlite*
+*.db
+.env*
+.DS_Store
+
+*.egg-info/

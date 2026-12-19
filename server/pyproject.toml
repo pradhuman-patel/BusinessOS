@@ -1,0 +1,25 @@
+[project]
+name = "businessos-server"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115,<1",
+    "uvicorn>=0.34,<1",
+    "pydantic>=2.10,<3",
+    "pycountry>=24",
+    "Babel>=2.16,<3",
+    "tzdata",
+]
+
+[project.optional-dependencies]
+test = ["pytest", "httpx<0.29"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+py-modules = ["backend", "accounts", "ledger", "openings"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
