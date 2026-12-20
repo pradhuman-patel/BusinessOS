@@ -1,5 +1,6 @@
 """Read the original review records, even after a withdrawal or reversal."""
 import json
+import transfers
 
 
 def history(db, hotel, active):
@@ -52,7 +53,7 @@ def history(db, hotel, active):
         live = current.get((row["batch"], row["position"]))
         if not live:
             item["state"] = "Source withdrawn"
-        elif live["status"] in ("Posted", "Reversed"):
+        elif live["status"] in ("Posted", "Reversed", "Matched"):
             item["state"] = live["status"]
         elif live.get("revision") != row["revision"]:
             item["state"] = "Superseded"
@@ -87,6 +88,7 @@ def history(db, hotel, active):
                 item["state"] = "Reversed"
         events.append(item)
     posted_batches = {e["batch"] for e in events if e.get("undo") == "reverse"}
+    posted_batches.update(transfers.history(db, hotel, batches, events))
     for event in events:
         if event["batch"] in posted_batches and event.get("undo") == "withdraw":
             event.pop("undo")

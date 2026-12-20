@@ -1,4 +1,6 @@
-"""Local source intake only. Never writes journal entries or account activity."""
+"""Local intake. Only confirmed SynXis reports post at import approval."""
+import ledger
+import synxis
 import banking
 import loans
 import csv
@@ -46,6 +48,7 @@ CREATE TABLE IF NOT EXISTS source_withdrawal (
 );
 """
 SUMMARY = """SELECT b.id,b.filename,b.checksum,b.source,b.source_date,b.account_id,b.account_name,
+ EXISTS(SELECT 1 FROM synxis_daily d WHERE d.batch=b.id AND d.entry IS NOT NULL) AS pms_posted,
  EXISTS(SELECT 1 FROM bank_run m WHERE m.batch=b.id) AS processed,b.parser,b.approved_at,b.actor,b.counts,w.recorded_at AS withdrawn_at,w.reason
  FROM source_batch b LEFT JOIN source_withdrawal w ON w.batch_id=b.id WHERE b.hotel_id=?"""
 
@@ -153,6 +156,7 @@ def summary(row):
 def import_routes(path, profile_store, start=None):
     router = APIRouter(prefix="/api/imports")
     key = secrets.token_bytes(32)
+    book = ledger.Ledger(path)
 
     @contextmanager
     def database(write=False):
@@ -162,7 +166,7 @@ def import_routes(path, profile_store, start=None):
         with closing(sqlite3.connect(path)) as db, db:
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA foreign_keys=ON")
-            db.executescript(SCHEMA + banking.SCHEMA)
+            db.executescript(SCHEMA + banking.SCHEMA + ledger.SCHEMA + synxis.SCHEMA)
             db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
             yield db, hotel["id"]
 
@@ -170,6 +174,11 @@ def import_routes(path, profile_store, start=None):
     def history():
         with database() as (db, hotel):
             return [summary(r) for r in db.execute(SUMMARY+" ORDER BY b.rowid DESC", (hotel,))]
+
+    @router.get("/daily-summary")
+    def daily_summary(through: date, yearly: bool = False):
+        with database() as (db, hotel):
+            return synxis.summary(db, hotel, through, yearly)
 
     @router.get("/{batch}")
     def detail(batch: str):
@@ -190,7 +199,8 @@ def import_routes(path, profile_store, start=None):
                 loan["matched"] = sum(1 for r in activity if r.get("loan")
                     and r["loan"]["account"] == row["account_id"] and r["loan"]["date"] in dates
                     and r["currency"] == loan["currency"])
-            return summary(row) | dict(headers=json.loads(headers), items=items,
+            daily = db.execute("SELECT report FROM synxis_daily WHERE batch=?", (batch,)).fetchone()
+            return summary(row) | dict(synxis=json.loads(daily[0]) if daily else None, headers=json.loads(headers), items=items,
                                        loan=loan)
 
     @router.post("/{batch}/withdraw")
@@ -202,6 +212,10 @@ def import_routes(path, profile_store, start=None):
                     AND NOT EXISTS (SELECT 1 FROM bank_action v WHERE v.batch=a.batch
                     AND v.position=a.position AND v.decision='Reverse')""",(batch,)).fetchone():
                 reject("Reverse posted activity before withdrawing this source.",409)
+            if db.execute("SELECT 1 FROM active_transfer WHERE hotel=? AND (outgoing=? OR incoming=?)",
+                          (hotel,batch,batch)).fetchone():
+                reject("Undo the transfer match in Review history before withdrawing.",409)
+            synxis.reverse(db, book, hotel, batch)
             db.execute("INSERT OR IGNORE INTO source_withdrawal(batch_id,actor,reason) VALUES (?,?,?)",
                        (batch, "local-owner", change.reason.strip()))
             return summary(db.execute(SUMMARY+" AND b.id=?", (hotel, batch)).fetchone())
@@ -209,9 +223,10 @@ def import_routes(path, profile_store, start=None):
     @router.post("/{action}")
     def intake(action: Literal["preview", "approve"], file: UploadFile,
                source: Annotated[Literal["Bank", "Credit card", "Loan", "SynXis", "Other"], Form()],
-               source_date: Annotated[date, Form()], account_id: Annotated[str, Form()] = "",
+               source_date: Annotated[date | None, Form()] = None,
+               confirm_daily: Annotated[bool, Form()] = False, account_id: Annotated[str, Form()] = "",
                token: Annotated[str, Form()] = "", reviewed: Annotated[bool, Form()] = False):
-        if start and source_date < start:
+        if start and source_date and source_date < start:
             reject(f"Choose a production document dated {start} or later.")
         approve = action == "approve"
         name = Path((file.filename or "").replace("\\", "/")).name
@@ -226,6 +241,23 @@ def import_routes(path, profile_store, start=None):
             raise
         except Exception:
             reject("Cannot read this file. Check the format or export a fresh copy.")
+        daily = None
+        if source == "SynXis":
+            try:
+                daily = synxis.extract(items)
+            except ValueError as exc:
+                if approve:
+                    reject(str(exc))
+                daily = {"issue": str(exc)}
+            if "day" in daily:
+                business_date = date.fromisoformat(daily["day"])
+                if source_date and source_date != business_date:
+                    reject(f"Use the PDF business date {business_date}.")
+                source_date = business_date
+                if start and business_date < start:
+                    reject(f"Production starts {start}. Use Testing for historical reports.")
+        if not source_date and source != "SynXis":
+            reject("Choose the document date.")
         checksum = hashlib.sha256(raw).hexdigest()
         with database(approve) as (db, hotel):
             account_name = None
@@ -240,8 +272,8 @@ def import_routes(path, profile_store, start=None):
                 account_name = account["name"]
             elif account_id:
                 reject("This source does not use an account.")
-            meta = dict(filename=name, checksum=checksum, source=source, source_date=source_date.isoformat(),
-                        account_id=account_id or None, account_name=account_name, parser=PARSER)
+            meta = dict(filename=name, checksum=checksum, source=source, source_date=source_date.isoformat() if source_date else None,
+                        account_id=account_id or None, account_name=account_name, parser=synxis.VERSION if daily else PARSER)
             if approve:
                 saved = db.execute(SUMMARY+" AND b.token=?", (hotel, token)).fetchone()
                 if saved:
@@ -250,6 +282,12 @@ def import_routes(path, profile_store, start=None):
                     return summary(saved)
             duplicate = db.execute(SUMMARY+" AND b.checksum=? AND w.batch_id IS NULL",
                                    (hotel, checksum)).fetchone()
+            if daily and "day" in daily:
+                profile = db.execute("SELECT * FROM hotel WHERE id=?", (hotel,)).fetchone()
+                daily["historical"] = daily["day"] < profile["start_date"]
+                daily["issue"] = synxis.review(db, profile, daily)
+                if approve and (daily["issue"] or not confirm_daily):
+                    reject(daily["issue"] or "Confirm the property and daily amounts.", 409)
             loan = None
             if source == "Loan":
                 currency = db.execute("SELECT currency FROM hotel WHERE id=?", (hotel,)).fetchone()[0]
@@ -275,10 +313,10 @@ def import_routes(path, profile_store, start=None):
             counts = {s:sum(i["status"] == s for i in items) for s in ("new","duplicate","ambiguous","invalid")}
             generation = db.execute("SELECT count(*) FROM source_batch WHERE hotel_id=? AND checksum=?",
                                     (hotel, checksum)).fetchone()[0]
-            signature = hmac.new(key, json.dumps([hotel, generation, meta, counts, loan, [i["status"] for i in items]]).encode(),
+            signature = hmac.new(key, json.dumps([hotel, generation, meta, counts, loan, daily, [i["status"] for i in items]]).encode(),
                                  "sha256").hexdigest()
             if not approve:
-                return meta | dict(headers=headers, items=items, loan=loan, counts=counts, token=signature,
+                return meta | dict(headers=headers, items=items, loan=loan, synxis=daily, counts=counts, token=signature,
                                    duplicate_id=duplicate["id"] if duplicate else None)
             if duplicate or counts["invalid"] or not token.isascii() or not hmac.compare_digest(token, signature):
                 reject("Invalid, duplicate or changed preview. Check the file and preview again.", 409)
@@ -291,6 +329,8 @@ def import_routes(path, profile_store, start=None):
                 :parser,'local-owner',:headers,:counts,:token)""",
                 meta | dict(id=batch, hotel=hotel, raw=raw, headers=json.dumps(headers),
                             counts=json.dumps(counts), token=signature))
+            if daily:
+                synxis.record(db, book, profile, batch, daily)
             if loan:
                 db.execute("INSERT INTO loan_report VALUES (?,?)", (batch, json.dumps(loan)))
             db.executemany("INSERT INTO source_item VALUES (?,?,?,?,?)",

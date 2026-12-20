@@ -164,10 +164,6 @@
   line-height: 1.2;
   letter-spacing: -0.35px;
 }
-.workspace .metrics p {
-  font-weight: 400;
-  font-size: 12px;
-}
 .panels {
   grid-template-columns: minmax(0, 2.2fr) minmax(280px, 1fr);
   align-items: start;
@@ -196,22 +192,30 @@
   font-weight: 600;
   margin: 5px 0;
 }
-.task {
-  padding: 7px 0;
-  gap: 10px;
+.pending-tasks {
+  max-height: 320px;
+  overflow: auto;
+  margin-top: 6px;
+}
+.workspace button.task {
+  width: 100%;
+  text-align: left;
+  justify-content: space-between;
+  background: white;
+  color: var(--color-primary);
+  border-radius: 0;
+  min-height: 44px;
+  padding: 7px 4px;
   font-weight: 550;
   border-bottom: 1px solid var(--edge);
   font-size: 13px;
 }
-.task p {
-  font-weight: 400;
+.workspace button.task:hover {
+  background: #edf5ff;
 }
-.task svg {
-  color: #167454;
-  width: 16px;
-}
-.task svg.lucide-circle {
-  color: #64758a;
+.task .signed {
+  margin-left: auto;
+  white-space: nowrap;
 }
 .coverage {
   flex-wrap: wrap;
@@ -502,5 +506,106 @@ dialog::backdrop {
   .period {
     width: 100%;
     justify-content: space-between;
+  }
+}
+.period-controls,
+.period-switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.period-switch {
+  gap: 0;
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+  background: white;
+}
+.period-switch button {
+  font-size: 13px;
+  padding: 6px 11px;
+}
+.period-switch button[aria-pressed="false"] {
+  background: white;
+  color: var(--color-primary);
+}
+@media (max-width: 540px) {
+  .period-controls {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+  .period-controls .period {
+    flex: auto;
+    width: auto;
+  }
+  .period-switch button {
+    padding-inline: 8px;
+  }
+}
+
+.hotel-stats .stat-row {
+  width: 100%;
+  justify-content: space-between;
+  text-align: left;
+  font-weight: 500;
+  font-size: 13px;
+  background: white;
+  color: var(--color-ink);
+  border-bottom: 1px solid var(--edge);
+  border-radius: 0;
+  padding: 7px 10px;
+}
+.hotel-stats .stat-row span:last-child,
+.hotel-stats dd {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  font-weight: 600;
+}
+.hotel-stats .stat-row:last-of-type {
+  border-bottom: 0;
+}
+.hotel-stats .stat-row:hover,
+.hotel-stats .net {
+  background: #edf5ff;
+  color: #093e73;
+}
+.hotel-stats p {
+  margin-top: 8px;
+}
+@media (max-width: 540px) {
+  .rail nav button {
+    padding-inline: 2px;
+    font-size: 12px;
+    flex: auto;
+  }
+  .hotel-stats .stat-row {
+    padding-inline: 2px;
+  }
+}
+.workspace .coverage-item {
+  background: transparent;
+  color: var(--color-ink);
+  font-size: 13px;
+  display: grid;
+  justify-items: start;
+  gap: 2px;
+  min-height: 44px;
+  padding: 4px 8px;
+}
+.workspace .coverage-item:hover {
+  background: #edf5ff;
+}
+.coverage-item span:last-child {
+  color: var(--color-primary);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.workspace .coverage dialog p {
+  margin-top: 10px;
+}
+@media (max-width: 700px) {
+  .workspace .coverage-item {
+    width: 100%;
+    grid-template-columns: 1fr auto;
+    text-align: left;
   }
 }

@@ -28,7 +28,7 @@ def directory(path: Path, profile_store):
 
     book = ledger.Ledger(path)
 
-    def access(account_id=None, change=None, through=None):
+    def access(account_id=None, change=None, through=None, yearly=False):
         hotel = profile_store()
         if not hotel:
             raise HTTPException(409, "Set up your hotel first.")
@@ -53,7 +53,7 @@ def directory(path: Path, profile_store):
                 ORDER BY name COLLATE NOCASE""", (hotel_id,))
             current = {r["id"]: dict(r) | {"archived": bool(r["archived"])} for r in rows}
             if not change:
-                return openings.attach(db, hotel, list(current.values()), cutoff)
+                return openings.attach(db, hotel, list(current.values()), cutoff, yearly)
             old = current.get(account_id)
             values = change.model_dump(exclude={"version", "opening"})
             revised = False
@@ -91,8 +91,8 @@ def directory(path: Path, profile_store):
             return openings.attach(db, hotel, [result], cutoff)[0]
 
     @router.get("")
-    def accounts(through: date | None = None):
-        return access(through=through)
+    def accounts(through: date | None = None, yearly: bool = False):
+        return access(through=through, yearly=yearly)
 
     @router.put("/{account_id}")
     def save(account_id: UUID, account: Account):

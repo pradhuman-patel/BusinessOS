@@ -65,7 +65,7 @@ def latest(db, hotel_id):
     return {row["id"]: dict(row) for row in rows}
 
 
-def attach(db, hotel, accounts, through):
+def attach(db, hotel, accounts, through, yearly=False):
     openings = latest(db, hotel["id"])
     totals = Ledger.movement_in(db, hotel, through)["minor_units"]
     expenses, dates = {}, {}
@@ -84,7 +84,7 @@ def attach(db, hotel, accounts, through):
             JOIN journal_line l ON l.hotel_id=j.hotel_id AND l.entry_id=j.id
             JOIN ledger_account c ON c.hotel_id=l.hotel_id AND c.code=l.code
             WHERE c.class='expense' AND b.hotel_id=? AND j.effective_date BETWEEN ? AND ?""",
-            (hotel["id"],through.replace(day=1).isoformat(),through.isoformat()))
+            (hotel["id"],through.replace(month=1 if yearly else through.month, day=1).isoformat(),through.isoformat()))
         for item in posted:
             key=item["account_id"]
             expenses[key]=expenses.get(key,0)+item["units"]*(1 if item["side"]=="debit" else -1)

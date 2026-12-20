@@ -1,8 +1,9 @@
+import { DailyReport, type Statistics } from "./Synxis";
 import { LoanReport, type Report } from "./LoanReport";
 import { ReviewHistory } from "./ReviewHistory";
 import { Activity, Process, type BankAccount } from "./Banking";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowLeft, ChevronRight, FileText, Upload, Files } from "lucide-react";
+import { ArrowLeft, ChevronRight, FileText, Files } from "lucide-react";
 import { Input } from "./components/ui/input";
 import "./imports.css";
 
@@ -14,6 +15,7 @@ const labels = {
 };
 type Status = keyof typeof labels;
 type Summary = {
+  pms_posted?: boolean;
   processed: boolean;
   id: string;
   filename: string;
@@ -27,7 +29,19 @@ type Summary = {
   reason: string | null;
   parser: string;
 };
+function importStatus(file: Summary) {
+  if (file.withdrawn_at) return "Withdrawn";
+  if (file.pms_posted) return "Posted";
+  if (file.processed) return "Processed";
+  if (
+    ["Bank", "Credit card"].includes(file.source) &&
+    /\.(csv|xlsx)$/i.test(file.filename)
+  )
+    return "Ready to process";
+  return "Saved";
+}
 type Preview = Summary & {
+  synxis?: Statistics;
   loan?: Report | null;
   token?: string;
   duplicate_id?: string;
@@ -144,7 +158,14 @@ function Items({ data }: { data: Preview }) {
   );
 }
 
+export async function pendingImports() {
+  const files: Summary[] = await request("");
+  return files.filter((f) => importStatus(f) === "Ready to process");
+}
 export function Imports({
+  initialRow,
+  initialFile,
+  initialDeposit,
   timezone,
   route,
   currency,
@@ -155,6 +176,9 @@ export function Imports({
   upload,
 }: {
   receipt: { current: string };
+  initialDeposit?: string;
+  initialRow?: string;
+  initialFile?: string;
   accounts: BankAccount[];
   timezone: string;
   route: string;
@@ -173,6 +197,7 @@ export function Imports({
   const [error, report] = useState("");
   const [notice, tell] = useState("");
   const [busy, wait] = useState(false);
+  const [confirmed, confirmDaily] = useState(false);
   const [reviewed, check] = useState(false);
   const [reason, explain] = useState("");
   const [withdraw, confirm] = useState(false);
@@ -186,7 +211,8 @@ export function Imports({
   const preview = !!detail?.token;
   const blocked =
     detail &&
-    (detail.counts.invalid > 0 ||
+    ((detail.synxis && (!!detail.synxis.issue || !confirmed)) ||
+      detail.counts.invalid > 0 ||
       detail.counts.duplicate > 0 ||
       (detail.counts.ambiguous > 0 && !reviewed));
   async function run(fn: () => Promise<void>) {
@@ -210,16 +236,20 @@ export function Imports({
       receipt.current = "";
       if (saved && !saved.withdrawn_at)
         tell(
-          saved.filename +
-            " saved locally. Review the batch below. No financial entries were posted.",
+          saved.pms_posted
+            ? "Daily revenue and tax posted. Open the report below to review."
+            : saved.filename +
+                " saved locally. Review the batch below. No financial entries were posted.",
         );
     });
   }
   useEffect(() => {
-    if (!upload && !activity && !reviews) void refresh();
+    if (initialFile) open(initialFile);
+    else if (!upload && !activity && !reviews) void refresh();
   }, []);
   function view(data?: Preview) {
     show(data);
+    confirmDaily(false);
     check(false);
     confirm(false);
     explain("");
@@ -237,6 +267,7 @@ export function Imports({
     void run(async () => {
       const body = new FormData(form.current!);
       if (approve) {
+        body.set("confirm_daily", String(confirmed));
         body.set("token", detail!.token!);
         body.set("reviewed", String(reviewed));
       }
@@ -245,7 +276,7 @@ export function Imports({
         body,
       });
       if (approve) {
-        if (result.source === "Loan") await reload();
+        if (["Loan", "SynXis"].includes(result.source)) await reload();
         receipt.current = result.id;
         if (location.hash === "#upload") location.hash = "transactions";
         return;
@@ -278,15 +309,15 @@ export function Imports({
                       : "Transactions"
                     : "Import history"}
           </h1>
-          {!activity && (
+          {!activity && (!upload || preview) && (
             <p>
               {reviews
                 ? "Times use your hotel’s time zone."
-                : "Files stay on this device. Saving a document creates no ledger entries."}
+                : "Files stay on this device. SynXis daily charges post only after you confirm the figures."}
             </p>
           )}
         </div>
-        {upload ? (
+        {upload && preview ? (
           <a href="#transactions">
             <Files size={17} />
             Import history
@@ -334,6 +365,8 @@ export function Imports({
       {reviews && <ReviewHistory reload={reload} timezone={timezone} />}
       {activity && (
         <Activity
+          initialRow={initialRow}
+          initialDeposit={initialDeposit}
           accounts={accounts}
           pending={pending}
           currency={currency}
@@ -345,36 +378,33 @@ export function Imports({
       {upload && (
         <form ref={form} id="upload-form" hidden={!!detail} onSubmit={submit}>
           <section>
-            <h2>Choose a document</h2>
-            <p>UTF-8 CSV, single-sheet XLSX or text PDF · Maximum 5 MB</p>
-            <label className="picker">
-              <Upload />
-              Select file
-              <Input
-                type="file"
-                name="file"
-                accept=".csv,.xlsx,.pdf"
-                required
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  select(f);
-                  const name = f?.name.toLowerCase() ?? "";
-                  pick(
-                    name.endsWith(".pdf") && name.includes("synxis")
-                      ? "SynXis"
-                      : /credit[ _-]?card/.test(name)
-                        ? "Credit card"
-                        : /bank|checking|savings/.test(name)
-                          ? "Bank"
-                          : "",
-                  );
-                  report(
-                    f && f.size > 5242880 ? "Choose a file up to 5 MB." : "",
-                  );
-                }}
-              />
-            </label>
             <div className="fields">
+              <label>
+                File
+                <Input
+                  type="file"
+                  name="file"
+                  accept=".csv,.xlsx,.pdf"
+                  required
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    select(f);
+                    const name = f?.name.toLowerCase() ?? "";
+                    pick(
+                      name.endsWith(".pdf") && /synxis|sphstatistics/.test(name)
+                        ? "SynXis"
+                        : /credit[ _-]?card/.test(name)
+                          ? "Credit card"
+                          : /bank|checking|savings/.test(name)
+                            ? "Bank"
+                            : "",
+                    );
+                    report(
+                      f && f.size > 5242880 ? "Choose a file up to 5 MB." : "",
+                    );
+                  }}
+                />
+              </label>
               <label>
                 Document source
                 <select
@@ -396,31 +426,39 @@ export function Imports({
                 </select>
               </label>
               <label>
-                Document date
-                <Input type="date" name="source_date" required />
+                Date
+                {source === "SynXis" ? (
+                  <Input readOnly value="From report" />
+                ) : (
+                  <Input type="date" name="source_date" required />
+                )}
               </label>
-            </div>
-            {accountRequired && (
               <label>
-                Financial account
-                <select required name="account_id" key={source}>
-                  <option value="">Choose an active account</option>
+                Account
+                <select
+                  name="account_id"
+                  key={source}
+                  required={accountRequired}
+                  disabled={!accountRequired}
+                >
+                  <option value="">
+                    {!source
+                      ? "Select a source first"
+                      : accountRequired
+                        ? "Choose an active account"
+                        : "Not applicable"}
+                  </option>
                   {options.map((a) => (
                     <option value={a.id} key={a.id}>
                       {a.name}
                     </option>
                   ))}
                 </select>
-                {!options.length && (
+                {accountRequired && !options.length && (
                   <a href="#accounts">Add a matching account first</a>
                 )}
               </label>
-            )}
-            <p>
-              Confirm the suggested source before previewing. Tables need unique
-              column headers. Export values only. Scanned PDFs need text
-              recognition before upload.
-            </p>
+            </div>
             <div className="end">
               <button disabled={busy || !!(file && file.size > 5242880)}>
                 {busy ? "Reading…" : "Preview document"}
@@ -446,9 +484,11 @@ export function Imports({
               <strong>
                 {detail.withdrawn_at
                   ? "Withdrawn"
-                  : detail.processed
-                    ? "Processed"
-                    : "Saved · Not posted"}
+                  : detail.pms_posted
+                    ? "Posted"
+                    : detail.processed
+                      ? "Processed"
+                      : "Saved · Not posted"}
               </strong>
             )}
           </div>
@@ -457,12 +497,30 @@ export function Imports({
               .filter(Boolean)
               .join(" · ")}
           </p>
+          {preview && file && (
+            <details open>
+              <summary>File details</summary>
+              <p>
+                {file.name.split(".").pop()?.toUpperCase()} ·{" "}
+                {file.size.toLocaleString()} bytes · {detail.items.length}{" "}
+                {file.name.toLowerCase().endsWith(".pdf") ? "pages" : "rows"}
+              </p>
+              <p>Parser · {detail.parser}</p>
+              <p>SHA-256 · {detail.checksum}</p>
+            </details>
+          )}
           {!preview && (
-            <details>
+            <details open>
               <summary>Source and audit details</summary>Batch ID · {detail.id}
               <br />
               Saved · {detail.approved_at} UTC · Local owner
               <br />
+              {detail.pms_posted && detail.withdrawn_at && (
+                <>
+                  Daily posting reversed
+                  <br />
+                </>
+              )}
               Parser · {detail.parser}
               <br />
               SHA-256 · {detail.checksum}
@@ -514,7 +572,15 @@ export function Imports({
               active={!detail.withdrawn_at && /\.csv$/i.test(detail.filename)}
             />
           )}
-          <Items key={detail.token || detail.id} data={detail} />
+          {detail.synxis && <DailyReport report={detail.synxis} />}
+          {detail.synxis ? (
+            <details>
+              <summary>View extracted PDF text</summary>
+              <Items key={detail.token || detail.id} data={detail} />
+            </details>
+          ) : (
+            <Items key={detail.token || detail.id} data={detail} />
+          )}
           {detail.withdrawn_at && (
             <p>
               Withdrawn {detail.withdrawn_at} UTC · {detail.reason}
@@ -539,7 +605,21 @@ export function Imports({
                   review.
                 </label>
               )}
-              {!detail.loan && (
+              {detail.synxis &&
+                !detail.synxis.issue &&
+                !detail.duplicate_id && (
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={confirmed}
+                      onChange={(e) => confirmDaily(e.target.checked)}
+                    />
+                    {detail.synxis.historical
+                      ? "I verified the hotel and date. Save as historical evidence only."
+                      : "I verified the hotel, date and daily figures. Post daily revenue and tax against PMS receivables."}
+                  </label>
+                )}
+              {!detail.synxis && !detail.loan && (
                 <p>
                   Check the source and extracted text. This preview checks
                   structure and exact matches only. Amounts and dates have not
@@ -548,7 +628,11 @@ export function Imports({
               )}
               <div className="end">
                 <button form="upload-form" disabled={busy || !!blocked}>
-                  {busy ? "Saving…" : "Approve import"}
+                  {busy
+                    ? "Saving…"
+                    : detail.synxis && !detail.synxis.historical
+                      ? "Approve and post day"
+                      : "Approve import"}
                 </button>
               </div>
             </>
@@ -577,6 +661,11 @@ export function Imports({
                 }}
               >
                 <label>
+                  {detail.pms_posted && (
+                    <span>
+                      Withdrawal reverses this day’s revenue and tax.{" "}
+                    </span>
+                  )}
                   Reason for withdrawal
                   <Input
                     required
@@ -622,32 +711,26 @@ export function Imports({
               <a href="#upload">Upload your first document</a>
             </div>
           ) : (
-            history.map((h) => (
-              <button className="entry" key={h.id} onClick={() => open(h.id)}>
-                <FileText size={19} />
-                <span className="grow">
-                  {h.filename}
-                  <small>
-                    {[h.source, h.account_name, h.source_date]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </small>
-                  <small>Saved {h.approved_at} UTC</small>
-                </span>
-                <span>
-                  {h.withdrawn_at ? "Withdrawn" : "Saved"}
-                  <small>
-                    {h.processed
-                      ? "Processed"
-                      : ["Bank", "Credit card"].includes(h.source) &&
-                          /\.(csv|xlsx)$/i.test(h.filename)
-                        ? "Ready to process"
-                        : "Not posted"}
-                  </small>
-                </span>
-                <ChevronRight size={16} />
-              </button>
-            ))
+            <>
+              <div className="file-grid file-heading">
+                <span>Date</span>
+                <span>File name</span>
+                <span>Account</span>
+                <span>Status</span>
+              </div>
+              {history.map((h) => (
+                <button
+                  className="entry file-grid"
+                  key={h.id}
+                  onClick={() => open(h.id)}
+                >
+                  <span>{h.source_date}</span>
+                  <span>{h.filename}</span>
+                  <span>{h.account_name || "—"}</span>
+                  <span>{importStatus(h)}</span>
+                </button>
+              ))}
+            </>
           )}
         </section>
       )}

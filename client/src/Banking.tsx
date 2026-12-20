@@ -25,11 +25,14 @@ type Row = {
   issue: string;
   kind: string;
   reference: string;
+  identifier?: string;
   loan?: Record<string, string>;
   loan_review?: boolean;
   suggestion: string;
   category: string;
   decision: string;
+  partner?: string;
+  match_kind?: string;
 };
 type Result = {
   historical: number;
@@ -247,6 +250,17 @@ export function Process({
   );
 }
 
+function flowLabel(r: Row) {
+  const incoming = BigInt(r.amount) > 0;
+  return r.source === "Credit card"
+    ? incoming
+      ? "Credit"
+      : "Charge"
+    : incoming
+      ? "Money in"
+      : "Money out";
+}
+
 function Rows({
   rows,
   currency,
@@ -361,11 +375,16 @@ function Rows({
         )}
       </div>
       {!!filtered.length && (
-        <div className="activity-head">
-          <span>Posted / account</span>
+        <div
+          className={
+            select ? "activity-head transaction-grid" : "activity-head"
+          }
+        >
+          <span>Date</span>
           <span>Description</span>
-          <span>Status</span>
+          {select && <span>Account</span>}
           <span className="signed">Amount</span>
+          <span>Status</span>
         </div>
       )}
       {filtered.slice(start, start + 25).map((r) => {
@@ -377,48 +396,35 @@ function Rows({
           <>
             <span>
               {r.posted}
-              <small>{r.account_name || "Row " + r.position}</small>
+              {!select && <small>Row {r.position}</small>}
             </span>
             <span>
               <span className={select ? "activity-description" : undefined}>
                 {r.description}
               </span>
-              <small>
-                {r.resolution === "separate"
-                  ? "Confirmed separate"
-                  : r.resolution === "duplicate"
-                    ? "Marked duplicate"
-                    : r.decision || r.suggestion}
-                {r.loan && (
-                  <>
-                    {" "}
-                    · {r.loan.name} · {r.loan.date}
-                  </>
-                )}
-                {r.loan_review &&
-                  " · Possible loan payment — verify against lender"}
-                {r.kind && " · " + r.kind}
-                {r.reference ? " · #" + r.reference : ""}
-              </small>
+              {!select && (
+                <small>
+                  {[r.suggestion, r.kind, r.reference]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </small>
+              )}
             </span>
-            <span>{r.status}</span>
+            {select && <span>{r.account_name}</span>}
             <span className="signed">
               {fmt(BigInt(r.amount))}
-              <small>
-                {r.source === "Credit card"
-                  ? BigInt(r.amount) > 0
-                    ? "Credit"
-                    : "Charge"
-                  : BigInt(r.amount) > 0
-                    ? "Money in"
-                    : "Money out"}
-              </small>
+              {!select && <small>{flowLabel(r)}</small>}
             </span>
+            <span>{r.status}</span>
           </>
         );
         const key = r.batch + ":" + r.position;
         return select ? (
-          <button key={key} className="activity-row" onClick={() => select(r)}>
+          <button
+            key={key}
+            className="activity-row transaction-grid"
+            onClick={() => select(r)}
+          >
             {body}
           </button>
         ) : (
@@ -446,92 +452,165 @@ function expectedMatches(
   );
 }
 
-function Waiting({
+type Deposit = NonNullable<BankAccount["pending_deposits"]>[number];
+
+export function DepositList({
   accounts,
   rows,
   currency,
-  select,
+  open,
 }: {
   accounts: BankAccount[];
-  rows: Row[];
+  rows?: Row[];
   currency: string;
-  select: (r: Row) => void;
+  open: (id: string) => void;
 }) {
   const fmt = money(currency);
+  const deposits = accounts.flatMap(
+    (account) =>
+      account.pending_deposits?.map((deposit) => ({ account, deposit })) ?? [],
+  );
+  if (!deposits.length) return null;
   return (
-    <>
-      {accounts.flatMap(
-        (account) =>
-          account.pending_deposits?.map((deposit) => {
-            const matches = expectedMatches(account, deposit, rows);
-            return (
-              <div key={deposit.id} className="waiting">
-                <div className="line">
-                  <div>
-                    <span className="badge">
-                      {matches.length
-                        ? "Possible match"
-                        : "Awaiting bank credit"}
-                    </span>
-                    <h3>Merchant deposit</h3>
-                  </div>
-                  <strong>{fmt(BigInt(deposit.minor))}</strong>
-                </div>
-                <dl>
-                  <div>
-                    <dt>Expected in</dt>
-                    <dd>{account.name}</dd>
-                  </div>
-                  <div>
-                    <dt>Pending since</dt>
-                    <dd>{deposit.since}</dd>
-                  </div>
-                  <div>
-                    <dt>Latest processed activity</dt>
-                    <dd>{account.bank_through || "No bank activity"}</dd>
-                  </div>
-                </dl>
-                {matches.length ? (
-                  <>
-                    <p>
-                      These credits have the same account and amount. Confirm
-                      the settlement details before linking a credit.
-                    </p>
-                    {matches.map((m) => (
-                      <button
-                        key={m.batch + ":" + m.position}
-                        className="entry"
-                        onClick={() => select(m)}
-                      >
-                        <span className="grow">
-                          {m.description}
-                          <small>
-                            {m.posted} · {fmt(BigInt(m.amount))}
-                          </small>
-                        </span>
-                        Review match
-                      </button>
-                    ))}
-                  </>
-                ) : (
-                  <p>
-                    No matching credit in the processed activity yet. BusinessOS
-                    will check again when you process new transactions.
-                  </p>
-                )}
-                <p>
-                  The pending item adds nothing to cash or revenue. A posted
-                  bank credit may already be included in the bank balance.
-                </p>
-              </div>
-            );
-          }) ?? [],
-      )}
-    </>
+    <div className="deposit-list">
+      <h3>Pending merchant deposits</h3>
+      <div className="activity-head transaction-grid">
+        <span>Date</span>
+        <span>Description</span>
+        <span>Account</span>
+        <span className="signed">Amount</span>
+        <span>Status</span>
+      </div>
+      {deposits.map(({ account, deposit }) => (
+        <button
+          className="activity-row transaction-grid"
+          key={deposit.id}
+          onClick={() => open(deposit.id)}
+        >
+          <span>{deposit.since}</span>
+          <span>Merchant deposit</span>
+          <span>{account.name}</span>
+          <span className="signed">{fmt(BigInt(deposit.minor))}</span>
+          <span>
+            {!rows
+              ? "Pending"
+              : expectedMatches(account, deposit, rows).length
+                ? "Possible match"
+                : "Awaiting bank credit"}
+          </span>
+        </button>
+      ))}
+    </div>
   );
 }
 
+function DepositDetails({
+  account,
+  deposit,
+  rows,
+  currency,
+  select,
+  close,
+}: {
+  account: BankAccount;
+  deposit: Deposit;
+  rows: Row[];
+  currency: string;
+  select: (r: Row) => void;
+  close: () => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    ref.current?.showModal();
+  }, []);
+  const matches = expectedMatches(account, deposit, rows);
+  const fmt = money(currency);
+  return (
+    <dialog
+      className="waiting"
+      aria-label="Merchant deposit details"
+      ref={ref}
+      onCancel={close}
+    >
+      <div className="line">
+        <div>
+          <span className="badge">
+            {matches.length ? "Possible match" : "Awaiting bank credit"}
+          </span>
+          <h3>Merchant deposit</h3>
+        </div>
+        <strong>{fmt(BigInt(deposit.minor))}</strong>
+      </div>
+      <dl>
+        <div>
+          <dt>Expected in</dt>
+          <dd>{account.name}</dd>
+        </div>
+        <div>
+          <dt>Pending since</dt>
+          <dd>{deposit.since}</dd>
+        </div>
+        <div>
+          <dt>Latest processed activity</dt>
+          <dd>{account.bank_through || "No bank activity"}</dd>
+        </div>
+      </dl>
+      {matches.length ? (
+        <>
+          <p>
+            These credits have the same account and amount. Confirm the
+            settlement details before linking a credit.
+          </p>
+          {matches.map((m) => (
+            <button
+              key={m.batch + ":" + m.position}
+              className="entry"
+              onClick={() => {
+                close();
+                select(m);
+              }}
+            >
+              <span className="grow">
+                {m.description}
+                <small>
+                  {m.posted} · {fmt(BigInt(m.amount))}
+                </small>
+              </span>
+              Review match
+            </button>
+          ))}
+        </>
+      ) : (
+        <p>
+          No matching credit in the processed activity yet. BusinessOS will
+          check again when you process new transactions.
+        </p>
+      )}
+      <p>
+        The pending item adds nothing to cash or revenue. A posted bank credit
+        may already be included in the bank balance.
+      </p>
+
+      <div className="actions">
+        <button className="secondary" onClick={close}>
+          Close
+        </button>
+      </div>
+    </dialog>
+  );
+}
+
+function needsReview(r: Row) {
+  return r.status === "Pending" || r.status === "Possible duplicate";
+}
+export async function pendingTransactions() {
+  return (await api<Row[]>(""))
+    .filter(needsReview)
+    .sort((a, b) => b.posted.localeCompare(a.posted));
+}
 export function Activity({
+  initialRow,
+  initialDeposit,
   accounts,
   pending,
   currency,
@@ -543,15 +622,30 @@ export function Activity({
   currency: string;
   reload: () => Promise<void>;
   accountStatus: string;
+  initialDeposit?: string;
+  initialRow?: string;
 }) {
   const [rows, set] = useState<Row[]>([]);
   const [row, select] = useState<Row>();
+  const [depositId, openDeposit] = useState(initialDeposit);
+  const owner = accounts.find((a) =>
+    a.pending_deposits?.some((p) => p.id === depositId),
+  );
+  const deposit = owner?.pending_deposits?.find((p) => p.id === depositId);
   const [loaded, ready] = useState(false);
   const { busy, error, run } = useTask();
-  async function load() {
-    set(
-      (await api<Row[]>("")).sort((a, b) => b.posted.localeCompare(a.posted)),
+  async function load(target?: string) {
+    const data = (await api<Row[]>("")).sort((a, b) =>
+      b.posted.localeCompare(a.posted),
     );
+    set(data);
+    if (target) {
+      const item = data.find(
+        (r) => needsReview(r) && r.batch + ":" + r.position === target,
+      );
+      if (item) select(item);
+      else tell("This item is no longer pending.");
+    }
     ready(true);
   }
   function refresh() {
@@ -560,11 +654,9 @@ export function Activity({
     });
   }
   useEffect(() => {
-    void run(load);
+    void run(() => load(initialRow));
   }, []);
-  const queue = rows.filter(
-    (r) => r.status === "Pending" || r.status === "Possible duplicate",
-  );
+  const queue = rows.filter(needsReview);
   const visible = pending ? queue : rows;
   const [notice, tell] = useState("");
   const related = row?.original_batch
@@ -591,12 +683,22 @@ export function Activity({
           {notice && <p role="status">{notice}</p>}
           {pending && (
             <>
-              <Waiting
+              <DepositList
                 accounts={accounts}
                 rows={rows}
                 currency={currency}
-                select={select}
+                open={openDeposit}
               />
+              {owner && deposit && (
+                <DepositDetails
+                  account={owner}
+                  deposit={deposit}
+                  rows={rows}
+                  currency={currency}
+                  select={select}
+                  close={() => openDeposit(undefined)}
+                />
+              )}
               <h3 className="mt-3">
                 Imported items to review ({queue.length})
               </h3>
@@ -692,24 +794,46 @@ function Review({
       );
     });
   }
+  const [partners, setPartners] = useState<Row[]>([]);
+  const [selected, setSelected] = useState<Row>();
+  const [lookupFailed, setLookupFailed] = useState(false);
+  const path = "/" + r.batch + "/row/" + r.position;
+  useEffect(() => {
+    if (r.status !== "Pending" || !account?.opening || r.loan_review) return;
+    let active = true;
+    api<Row[]>(path + "/matches")
+      .then((rows) => {
+        if (active) setPartners(rows);
+      })
+      .catch(() => {
+        if (active) setLookupFailed(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [path, r.status, r.loan_review, account?.opening]);
   const posted = r.status === "Posted";
   const deposit = BigInt(r.amount) > 0n;
   const decision = posted ? "Reverse" : deposit ? "Deposit clearing" : category;
-  const blocked = r.loan
-    ? "Automatic loan match. No ledger entry created."
-    : !account
-      ? "Account is archived or unavailable."
-      : posted
-        ? ""
-        : ["Duplicate", "Reversed"].includes(r.status)
-          ? "This row is excluded from posting."
-          : !account.opening
-            ? "Verify the account opening balance first."
-            : r.posted < account.opening.as_of
-              ? "Historical activity before your opening date. Excluded from posting."
-              : ["Payment or transfer", "Card credit"].includes(r.suggestion)
-                ? "Payment, transfer and credit matching is pending."
-                : "";
+  const blocked = r.partner
+    ? "Matched with " + r.partner + ". Undo both sides from Review history."
+    : r.loan
+      ? "Automatic loan match. No ledger entry created."
+      : !account
+        ? "Account is archived or unavailable."
+        : posted
+          ? ""
+          : ["Duplicate", "Reversed"].includes(r.status)
+            ? "This row is excluded from posting."
+            : !account.opening
+              ? "Verify the account opening balance first."
+              : r.posted < account.opening.as_of
+                ? "Historical activity before your opening date. Excluded from posting."
+                : ["Payment or transfer", "Card credit"].includes(r.suggestion)
+                  ? partners.length
+                    ? ""
+                    : "No eligible payment or transfer match. Check both imports and opening dates. Unmatched items stay pending."
+                  : "";
   return (
     <dialog
       ref={ref}
@@ -754,7 +878,7 @@ function Review({
           this withdrawal.
         </p>
       )}
-      {pair && account && (
+      {pair && account && !r.partner && (
         <div className="comparison">
           <h3>
             {r.resolution === "duplicate"
@@ -845,6 +969,8 @@ function Review({
       <dl>
         {Object.entries({
           "Posting date": r.posted,
+          Flow: flowLabel(r),
+          "Transaction ID": r.identifier,
           "Transaction date": r.occurred,
           Source: r.filename + " · row " + r.position,
           Type: r.kind,
@@ -863,7 +989,86 @@ function Review({
           ) : null,
         )}
       </dl>
-      {resolving ? null : blocked ? (
+      {lookupFailed && (
+        <p role="alert">
+          Could not check transfer matches. Reopen this transaction to retry.
+        </p>
+      )}
+      {partners.length > 0 && (
+        <div className="comparison">
+          <h3>Possible matches</h3>
+          <p>
+            Choose the other side of this payment. Check the accounts and both
+            posting dates.
+          </p>
+          {partners.map((other) => (
+            <button
+              type="button"
+              className="entry"
+              key={other.batch + ":" + other.position}
+              disabled={busy}
+              aria-pressed={other === selected}
+              onClick={() =>
+                setSelected(other === selected ? undefined : other)
+              }
+            >
+              <span className="grow">
+                {other.match_kind} · {other.account_name}
+                <small>
+                  {other.posted} · {other.description}
+                </small>
+                <small>
+                  {other.filename} · Row {other.position}
+                </small>
+              </span>
+              <span className="signed">{fmt(BigInt(other.amount))}</span>
+            </button>
+          ))}
+          {selected && (
+            <>
+              <p>
+                {BigInt(r.amount) < 0n ? r.account_name : selected.account_name}{" "}
+                →{" "}
+                {BigInt(r.amount) < 0n ? selected.account_name : r.account_name}
+                . Both balances will update on their posting dates. No income or
+                expense will be recorded.
+              </p>
+              <div className="actions">
+                <button
+                  className="secondary"
+                  disabled={busy}
+                  onClick={() => setSelected(undefined)}
+                >
+                  Cancel match
+                </button>
+                <button
+                  disabled={busy}
+                  onClick={() =>
+                    void run(async () => {
+                      await api(path + "/match", {
+                        batch: selected.batch,
+                        position: selected.position,
+                      });
+                      done(
+                        selected.match_kind +
+                          " matched. Both sides are saved in Review history.",
+                      );
+                    })
+                  }
+                >
+                  Confirm match
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+      {resolving ||
+      selected ||
+      (partners.length > 0 &&
+        ["Payment or transfer", "Card credit"].includes(
+          r.suggestion,
+        )) ? null : blocked ? (
         <p>{blocked}</p>
       ) : (
         <form

@@ -38,6 +38,12 @@
   color: var(--color-ink);
   font-weight: 500;
 }
+.workspace .transaction-grid {
+  grid-template-columns:
+    100px minmax(0, 3fr) minmax(95px, 1.4fr) minmax(105px, 1fr)
+    minmax(125px, 1fr);
+  gap: 16px;
+}
 .workspace button.activity-row:hover {
   background: #edf5ff;
 }
@@ -123,7 +129,7 @@
   }
   .workspace .activity-row {
     gap: 4px 8px;
-    grid-template-columns: 1fr auto;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 45%);
     padding: 9px 0;
   }
   .activity-row > span:nth-child(2) {
@@ -131,18 +137,38 @@
     grid-row: 1;
   }
 
+  .activity-row.transaction-grid > span:nth-child(3) {
+    grid-column: 1;
+    grid-row: 3;
+    color: var(--color-muted);
+  }
+  .activity-row.transaction-grid > span:last-child {
+    grid-column: 2;
+    text-align: right;
+  }
   .activity-row .signed {
     grid-column: 2;
     grid-row: 2;
   }
-  .activity-row > span:nth-child(3) {
+  .activity-row > span:last-child {
     grid-row: 3;
     grid-column: 1/-1;
     text-align: left;
     color: var(--color-muted);
   }
 }
-.waiting,
+.deposit-list {
+  margin-block: 10px;
+  background: white;
+}
+.workspace main > .deposit-list {
+  padding: 10px var(--inset);
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+}
+.deposit-list h3 {
+  margin-bottom: 6px;
+}
 .comparison {
   border: 1px solid var(--edge);
   background: #f4f7fb;
@@ -192,4 +218,8 @@
 }
 .workspace .duplicate-options button[aria-pressed="true"]::before {
   content: "✓";
+}
+.workspace .comparison .entry[aria-pressed="true"] {
+  background: #eaf3ff;
+  box-shadow: inset 3px 0 var(--color-primary);
 }

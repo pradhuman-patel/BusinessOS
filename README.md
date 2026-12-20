@@ -2,7 +2,42 @@
 
 **Local-first bookkeeping for hotel owners and managers.**
 
-BusinessOS is designed to bring daily hotel reports, bank transactions, credit cards, loans and cash counts into one workspace. Owners will be able to see how the property is performing, find gaps in the books and trace a reported total back to the records behind it.
+BusinessOS runs locally for a single hotel. Owners can manage accounts, review imported transactions and compare bank and lender balances with the ledger.
+
+## Project status · December 20, 2026
+
+**Working pilot.** January 1, 2027 is the configured production start date. The app supports account setup and transaction review. Complete hotel bookkeeping and month-end close still require work.
+
+| Area | Available today | Remaining work |
+| --- | --- | --- |
+| Accounts and ledger | Hotel profile, configurable accounts, verified opening balances, balanced postings and reversals | Manual transactions, exact category splits and receipt links |
+| Bank and card imports | CSV/XLSX mapping, duplicate review, expense posting, deposit clearing, internal transfers, card payment matching and decision history | Handle credits and finance charges |
+| Loans | CSV payment breakdown, annual totals, principal snapshots and bank matching | Post verified payment splits and resolve uncertain matches |
+| Hotel revenue and deposits | SynXis daily revenue, separate tax liability, occupancy, ADR, room RevPAR and review of existing pending deposits | Reconcile payment records and processor settlements |
+| Dashboard and reporting | Period selection, cash, debt, preliminary posted expenses and CSV differences | Cash counts, statement reconciliation, profit and loss, tax summaries, exports and period close |
+| Data protection | Separate testing and production databases, verified manual backups and safety copies before restore | Arrange protected off-device backups and rehearse recovery |
+
+**Reading balances.** A CSV balance is the institution’s reported amount on the displayed date. It can differ from the ledger while transactions await review. A loan match links evidence without posting principal or interest. A merchant deposit goes to clearing. Record hotel revenue separately to avoid counting a sale twice.
+
+## Transfers and credit card payments
+
+Process both exports and verify each opening balance. In **Transactions → Pending review**, open either row and select the other side under **Possible matches**. Verify the descriptions, accounts, dates and amount before choosing **Confirm match**.
+
+BusinessOS checks for opposite amounts in the same currency on different accounts within seven calendar days. Bank transfers need transfer wording on either side. Card payments need payment wording on the card credit. Resolve duplicate and loan questions first. Missing or ambiguous matches require review.
+
+The two ledger postings use their original dates and a transfers-in-transit account. Neither creates income or expense. A card payment reduces the outstanding card balance. To correct a match, open **Review history → Transfer**, choose the decision and confirm **Undo match**. Both original postings and their reversals remain auditable.
+
+## SynXis daily statistics
+
+Choose **Upload → SynXis daily report** and select a searchable, single-page Statistics Report PDF. BusinessOS reads the business date from the report title. Check the hotel name, property code, currency, room counts and current-year Today column before approving. The first approved report establishes the property code for subsequent imports.
+
+Approval posts daily room, food and beverage, and other revenue against PMS receivables. Tax posts separately as a liability. Cash, card, bank transfer and direct bill figures remain reference data alongside MTD, YTD and prior-year comparisons. Use separate settlement evidence to match bank deposits.
+
+The dashboard defaults to Yearly. Switch to Monthly or use the arrows to change periods. Posted totals cover approved days in the selected calendar period. Hotel revenue shows the latest SynXis YTD or MTD total excluding tax. Open Statistics to compare the latest day, cumulative figures and posted activity. Balances are snapshots at the cutoff date. Occupancy uses occupied rooms divided by available rooms. ADR uses room revenue divided by revenue rooms. Room RevPAR uses room revenue divided by available rooms.
+
+For a correction, review the existing day in **Import history**, withdraw it with a reason, then preview and approve the corrected PDF. Withdrawal reverses posted charges and preserves the source. Testing stores pre-start reports as historical evidence only. Production rejects reports before January 1, 2027.
+
+**Verification** — 112 backend tests passed, the client built successfully, and browser checks passed with temporary data. Run `npm test`, `npm run build` and `npm run test:browser` to repeat these checks.
 
 ## Local workspaces
 
@@ -24,37 +59,3 @@ Open **Edit profile → Backup and restore** or use the same panel on the initia
 Close other tabs and any additional servers using the same database before restoring. Choose a timestamp, select **Restore**, and type the environment name. BusinessOS checks the file checksum, database integrity and environment, then saves the current state before replacing it. To undo, restore the **Before restore** snapshot from that operation.
 
 Backups are local, unencrypted and retained until manually removed. Keep a copy on a separate encrypted drive to protect against device loss. Preserve the folder structure and filenames when copying backups back to this computer. Only restore trusted files.
-
-## A typical day with BusinessOS
-
-1. **Import the day's records.** Upload a SynXis daily report and a bank or card export. Confirm the business date and account, then preview new rows, duplicates and errors before approving the import.
-2. **Review exceptions.** Open **Needs Attention** to investigate unmatched deposits, split a purchase across categories or explain a cash drawer shortage.
-3. **Check performance.** Select a reporting period to compare revenue with expenses. See which days are missing and when each account was last reconciled.
-
-## Planned features
-
-| Workspace | What you’ll be able to do |
-| --- | --- |
-| **Dashboard** | Track revenue excluding collected tax, operating expenses, preliminary profit, cash and debt. Review occupancy, average daily rate and revenue per available room. |
-| **Transactions** | Search by merchant, date, account or amount. Attach receipts, categorize purchases, link transfers and inspect the original import. |
-| **Accounts** | Add checking, savings, credit cards, loans and cash drawers. Verify opening balances, review amounts owed and archive accounts while preserving history. |
-| **Cash management** | Compare expected and counted cash at shift close. Record overages, shortages, transfers to the safe and bank deposits separately. |
-| **Reconciliation** | Compare posted activity with statement balances. See the remaining difference and track import coverage separately from reconciliation. |
-| **Reports & Taxes** | Review preliminary profit and loss, cash activity, expense detail and collected taxes. Check missing records and unresolved items before approving month-end close. |
-
-## How BusinessOS will handle hotel revenue
-
-A guest pays by card on Monday and the bank receives a combined deposit on Wednesday. The hotel’s property management system records the sale on Monday. Counting Wednesday’s deposit as another sale would overstate revenue.
-
-BusinessOS will keep the sale, collected tax, guest payment, processor settlement and bank deposit separate. If the daily report cannot explain the deposit, the match will stay open for review until supporting evidence is available.
-
-## Accounting and data controls
-
-- **Local storage.** The pilot will use files you select on your device, with support for SynXis daily PDF reports and CSV or Excel bank and card exports. No bank login will be required.
-- **Duplicate protection.** Import previews will flag overlapping records and keep month-to-date and year-to-date figures separate from daily revenue.
-- **Accurate balances.** A double-entry ledger will keep internal transfers out of profit, prevent card payments from counting as a second expense and separate loan principal from interest and fees.
-- **Traceable corrections.** Adjustments will preserve the original activity and its source. Reports will flag incomplete periods and link totals to supporting records or calculations.
-
-## Future plans
-
-Later releases may add approved employee hours from timekeeping systems, draft lodging tax worksheets and a local AI assistant for categorization and financial questions. Owners will review AI suggestions before posting. Payroll processing and automatic tax filing are outside the pilot.

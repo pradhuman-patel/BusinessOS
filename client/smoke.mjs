@@ -57,7 +57,7 @@ try {
   await page.waitForSelector("[role=alert]");
   assert.equal(await page.inputValue("#name"), "Example Inn");
   await page.click("button");
-  await page.getByText("Incomplete setup").waitFor();
+  await page.getByText("Set up a financial account").waitFor();
   await fits();
   await page.getByText("Edit profile").click();
   await page.click(".backups summary");
@@ -67,9 +67,13 @@ try {
   await page.click(".backups summary");
   await page.fill("#rooms", "41");
   await page.keyboard.press("Enter");
-  await page.getByText("Incomplete setup").waitFor();
+  await page.getByText("Set up a financial account").waitFor();
   await page.reload();
-  await page.getByText("41 rooms · USD").waitFor();
+  await page.getByText("Set up a financial account").waitFor();
+  assert.equal(
+    (await (await page.request.get(url + "/api/setup")).json()).profile.rooms,
+    41,
+  );
   await page.getByText("Edit profile").click();
   await page.click(".backups summary");
   await page.locator(".backups li button").click();
@@ -77,14 +81,22 @@ try {
   await page.fill(".backups input", "Testing");
   await fits();
   await page.locator(".backups .restore").click();
-  await page.getByText("38 rooms · USD").waitFor();
+  await page.getByText("Set up a financial account").waitFor();
+  assert.equal(
+    (await (await page.request.get(url + "/api/setup")).json()).profile.rooms,
+    38,
+  );
   await page.getByText("Edit profile").click();
   await page.click(".backups summary");
   await page.getByText(/Before restore/).waitFor();
   await page.locator(".backups li button").first().click();
   await page.fill(".backups input", "Testing");
   await page.locator(".backups .restore").click();
-  await page.getByText("41 rooms · USD").waitFor();
+  await page.getByText("Set up a financial account").waitFor();
+  assert.equal(
+    (await (await page.request.get(url + "/api/setup")).json()).profile.rooms,
+    41,
+  );
   console.log("Backup and safety restore checks passed");
   const click = (name) =>
     page.getByRole("button", { name, exact: true }).first().click();
@@ -95,7 +107,7 @@ try {
       .click();
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.screenshot({ path: folder + "/dashboard.png" });
-  await click("Add account");
+  await click("Set up a financial account");
   await page.fill("dialog input[name=name]", "Operating");
   await page.getByPlaceholder("Enter amount").fill("1250.50");
   await page
@@ -105,6 +117,7 @@ try {
   await submit();
   await page.locator(".entry").waitFor();
   await page.locator(".metrics").getByText("$1,250.50").waitFor();
+  await page.getByText("No pending items.").waitFor();
   await click("Accounts");
   await page.waitForSelector(".filters");
   await page.setViewportSize({ width: 360, height: 800 });
@@ -116,11 +129,19 @@ try {
   await page.waitForSelector("dialog [role=alert]");
   await page.fill("dialog input[name=name]", "Loan A");
   await submit();
-  await page.getByText("Owed", { exact: true }).waitFor();
+  await page
+    .locator(".entry")
+    .filter({ hasText: "Loan A" })
+    .getByText("Loan", { exact: true })
+    .waitFor();
   await fits();
   const entry = (name) =>
     page.locator(".entry").filter({ hasText: name }).click();
-  await entry("Loan A");
+  await click("Dashboard");
+  await page
+    .locator("#attention")
+    .getByText("Enter opening balance · Loan A")
+    .click();
   await page.fill("dialog input[name=name]", "Loan B");
   await page.getByPlaceholder("Enter amount").fill("200");
   await page
@@ -129,6 +150,8 @@ try {
   await page.check("dialog input[type=checkbox]");
   await fits();
   await submit();
+  await page.getByText("No pending items.").waitFor();
+  await click("Accounts");
   await entry("Loan B");
   await click("Archive account");
   await submit();
@@ -137,9 +160,16 @@ try {
   await submit();
   await page.reload();
   await page.fill("input[type=search]", "loan b");
-  await page.getByText("Owed", { exact: true }).waitFor();
+  await page
+    .locator(".entry")
+    .filter({ hasText: "Loan B" })
+    .getByText("Loan", { exact: true })
+    .waitFor();
   assert.equal(await page.locator(".entry").count(), 1);
   await fits();
+  assert.deepEqual(await page.locator(".entry small").allTextContents(), [
+    "Loan",
+  ]);
   await entry("Loan B");
   await page.getByPlaceholder("Enter amount").fill("201.25");
   await page.check("dialog input[type=checkbox]");
@@ -154,6 +184,9 @@ try {
   await page.screenshot({ path: folder + "/form.png" });
   await click("Close");
   await click("Upload");
+  await page.locator("#upload-form").waitFor();
+  assert.equal(await page.locator("#upload-form label").count(), 4);
+  assert.equal(await page.locator("#upload-form p").count(), 0);
   const chooseDocument = async () => {
     await page.setInputFiles("input[type=file]", {
       name: "test.csv",
@@ -167,6 +200,7 @@ try {
     await page.fill("input[name=source_date]", "2026-01-01");
     await click("Preview document");
     await page.getByText("Review document", { exact: true }).waitFor();
+    await page.getByText("File details", { exact: true }).waitFor();
   };
   await page.setInputFiles("input[type=file]", {
     name: "uneven.csv",
@@ -188,9 +222,20 @@ try {
   await fits();
   await click("Approve import");
   await page.locator(".entry").filter({ hasText: "test.csv" }).waitFor();
+  assert.deepEqual(await page.locator(".file-heading span").allTextContents(), [
+    "Date",
+    "File name",
+    "Account",
+    "Status",
+  ]);
+  assert.deepEqual(
+    await page.locator(".entry.file-grid span").allTextContents(),
+    ["2026-01-01", "test.csv", "Operating", "Ready to process"],
+  );
   await fits();
-  await page.reload();
-  await entry("test.csv");
+  await click("Dashboard");
+  await click("Process test.csv");
+  await page.getByText(/SHA-256/).waitFor();
   await page.getByText("Sample", { exact: true }).waitFor();
   execFileSync("../server/.venv/bin/python", [
     "-c",
@@ -211,13 +256,28 @@ with sqlite3.connect(sys.argv[1]) as db:
   await page.locator(".activity-row").waitFor();
   await click("Dashboard");
   await page.locator(".metrics").getByText("$1,270.50").waitFor();
-  await page.getByText(/Ledger .*Difference/).waitFor();
+  const operating = page
+    .locator(".directory .entry")
+    .filter({ hasText: "Operating" });
+  await operating.getByText("$1,270.50", { exact: true }).waitFor();
+  assert.deepEqual(await operating.locator("small").allTextContents(), [
+    "Checking",
+  ]);
   await fits();
   await page.screenshot({
     path: folder + "/mobile-overview.png",
     fullPage: true,
   });
-  await page.getByText("Review deposit").click();
+  const depositRow = page.locator(".deposit-list button");
+  await page.locator("#attention button").filter({ hasText: "Sample" }).click();
+  await page.getByRole("dialog").waitFor();
+  await click("Close");
+  await click("Dashboard");
+  await depositRow.click();
+  await page.locator(".waiting").waitFor();
+  await click("Close");
+  assert.equal(await depositRow.locator(":scope > span").count(), 5);
+  assert.equal(await page.getByText("Review match").count(), 0);
   await page.getByText("Possible match", { exact: true }).waitFor();
   await page.screenshot({
     path: folder + "/mobile-review.png",
@@ -226,6 +286,7 @@ with sqlite3.connect(sys.argv[1]) as db:
   await fits();
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.screenshot({ path: folder + "/pending.png" });
+  await depositRow.click();
   await page.locator(".waiting .entry").click();
   await page.selectOption("dialog select", "synthetic");
   await page.check("dialog input[type=checkbox]");
@@ -234,11 +295,17 @@ with sqlite3.connect(sys.argv[1]) as db:
   assert.equal(await page.locator(".waiting").count(), 0);
   await click("Activity");
   await page.getByText("Posted", { exact: true }).waitFor();
+  assert.deepEqual(
+    await page.locator(".activity-head > span").allTextContents(),
+    ["Date", "Description", "Account", "Amount", "Status"],
+  );
+  assert.equal(await page.locator(".activity-row small").count(), 0);
   await click("Dashboard");
   await page.locator(".metrics").getByText("$1,270.50").waitFor();
   await click("Transactions");
   await click("Activity");
-  await page.locator(".activity-row").click();
+  await page.locator(".activity-row:not(.deposit-list *)").click();
+  await page.locator("dialog").getByText("Money in", { exact: true }).waitFor();
   await click("Confirm reversal");
   await page.getByText("Reversed", { exact: true }).waitFor();
   console.log("Bank activity checks passed");
@@ -247,6 +314,9 @@ with sqlite3.connect(sys.argv[1]) as db:
   assert(await page.getByText("Approve import").isDisabled());
   await click("Transactions");
   await page.getByText("Awaiting bank credit").waitFor();
+  await depositRow.click();
+  await page.getByText(/No matching credit/).waitFor();
+  await click("Close");
   await click("Import history");
   await entry("test.csv");
   await click("Withdraw import");
@@ -275,22 +345,19 @@ with sqlite3.connect(sys.argv[1]) as db:
   await page.locator(".activity-row").first().waitFor();
   await click("Pending review");
   await page.getByRole("heading", { name: "Pending review" }).waitFor();
-  await page.locator(".activity-row").click();
+  await page.locator(".activity-row:not(.deposit-list *)").click();
   await click("Mark as duplicate");
   await click("Confirm decision");
   await page.getByText(/Second row marked/).waitFor();
   await click("Activity");
-  await page
-    .locator(".activity-row")
-    .filter({ hasText: "Marked duplicate" })
-    .click();
+  await page.locator(".activity-row").filter({ hasText: "Duplicate" }).click();
   await click("Reopen decision");
   await click("Confirm decision");
   await page.getByText(/Decision reopened/).waitFor();
   await click("Pending review");
   await page.getByRole("heading", { name: "Pending review" }).waitFor();
   await page.setViewportSize({ width: 360, height: 800 });
-  await page.locator(".activity-row").click();
+  await page.locator(".activity-row:not(.deposit-list *)").click();
   await fits();
   await click("Two separate valid transactions");
   await click("Confirm decision");
@@ -302,15 +369,26 @@ with sqlite3.connect(sys.argv[1]) as db:
   await page.getByLabel("Search decisions").fill("Example merchant");
   await page.getByText("Confirmed separate", { exact: true }).waitFor();
   await fits();
-  assert.equal(await page.locator(".audit article").count(), 3);
+  assert.equal(await page.locator(".audit .activity-row").count(), 3);
+  assert.deepEqual(
+    await page.locator(".audit .activity-head span").allTextContents(),
+    ["Date", "Description", "Account", "Amount", "Decision"],
+  );
+  assert.equal(await page.getByText("Undo decision").count(), 0);
+  await page.getByText("Confirmed separate", { exact: true }).click();
+  await page.getByText("Reviewed by").waitFor();
+  await fits();
   await click("Undo decision");
   await click("Cancel");
   await click("Undo decision");
   await click("Confirm undo");
   await page.getByText("Decision reopened. Check Pending review.").waitFor();
-  await page.getByText("Superseded").first().waitFor();
+  await page.getByText("Confirmed separate", { exact: true }).click();
+  await page.getByText("Superseded").waitFor();
+  assert.equal(await page.getByText("Undo decision").count(), 0);
+  await click("Close");
   await click("Pending review");
-  await page.locator(".activity-row").waitFor();
+  await page.locator(".bank .activity-row:not(.deposit-list *)").waitFor();
   console.log("History checks passed");
   await click("Upload");
   await page.setInputFiles("input[type=file]", {
@@ -330,9 +408,159 @@ with sqlite3.connect(sys.argv[1]) as db:
   await entry("loan.csv");
   await page.getByText(/0 of 1 payments matched/).waitFor();
   await click("Dashboard");
-  await page.getByText(/Loan B · CSV 2026-01-01/).waitFor();
+  const balances = page
+    .locator(".balance-summary")
+    .filter({ hasText: "Active balances" });
+  await balances.getByText("$171.25", { exact: true }).waitFor();
+  assert.equal(await balances.locator("small").count(), 0);
+  assert.equal(await balances.locator("p").count(), 3);
   await fits();
   console.log("Loan synchronization checks passed");
+  await click("Upload");
+  const stamp = new Intl.DateTimeFormat("en-GB", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    timeZone: "America/Chicago",
+  })
+    .format(new Date())
+    .replace("Sept", "Sep");
+  const daily = execFileSync("../server/.venv/bin/python", [
+    "-c",
+    "import sys; sys.path.insert(0,'../server'); from test_synxis import pdf; sys.stdout.buffer.write(pdf(stamp=sys.argv[1],rooms=41))",
+    stamp,
+  ]);
+  await page.setInputFiles("input[type=file]", {
+    name: "sphStatistics.pdf",
+    mimeType: "application/pdf",
+    buffer: daily,
+  });
+  await click("Preview document");
+  await page
+    .locator(".synxis .net")
+    .getByText("$107.00", { exact: true })
+    .waitFor();
+  assert(await page.getByText("Approve and post day").isDisabled());
+  await fits();
+  await page.screenshot({ path: folder + "/synxis.png" });
+  await page.locator(".imports .check input").check();
+  await click("Approve and post day");
+  await entry("sphStatistics.pdf");
+  await page.getByText("Posted", { exact: true }).waitFor();
+  await click("Dashboard");
+  const hotelRevenue = page
+    .locator(".metrics section")
+    .filter({ hasText: "Hotel revenue" });
+  await hotelRevenue.getByText("$3,300.00").waitFor();
+  assert.equal(await page.locator(".metrics section").count(), 4);
+  assert.equal(await page.locator(".metrics p").count(), 0);
+  await fits();
+  await click("Statistics");
+  const stat = page.locator(".hotel-stats .net");
+  await stat.getByText("$3,300.00").waitFor();
+  assert.deepEqual(await stat.locator("span").allTextContents(), [
+    "Revenue excluding tax",
+    "$3,300.00",
+  ]);
+  await stat.click();
+  await page
+    .locator(".hotel-stats dialog dd")
+    .getByText("$107.00")
+    .first()
+    .waitFor();
+  await fits();
+  await click("Close");
+  await page.locator(".hotel-stats .net").getByText("$3,300.00").waitFor();
+  await fits();
+  await click("Previous year");
+  await page.getByText("No SynXis reports for this period").waitFor();
+  await click("Next year");
+  await page.locator(".hotel-stats .stat-row").first().waitFor();
+  await click("Monthly");
+  await page.locator(".hotel-stats .net").getByText("$690.00").waitFor();
+  await click("Dashboard");
+  await hotelRevenue.getByText("$690.00").waitFor();
+  await fits();
+  await click("Yearly");
+  await hotelRevenue.getByText("$3,300.00").waitFor();
+  await fits();
+  const coverage = page.locator(".coverage-item");
+  assert.equal(await coverage.count(), 3);
+  for (const item of await coverage.all()) {
+    assert.equal(await item.locator("span").count(), 2);
+    assert.match(
+      await item.locator("span").last().innerText(),
+      /^(—|\d{4}-\d{2}-\d{2})$/,
+    );
+    await item.click();
+    await page.locator(".coverage dialog[open] p").waitFor();
+    await fits();
+    await click("Close");
+    await page.locator(".coverage dialog").waitFor({ state: "detached" });
+  }
+  await click("Accounts");
+  await click("Add account");
+  await page.selectOption("dialog select", "Credit card");
+  await page.fill("dialog input[name=name]", "Hotel card");
+  await page.getByPlaceholder("Enter amount").fill("100");
+  await page
+    .getByPlaceholder("Statement date or cash count reference")
+    .fill("Synthetic card");
+  await page.check("dialog input[type=checkbox]");
+  await submit();
+  await page.locator(".entry").getByText("$100.00").waitFor();
+  for (const [name, source, account, activity] of [
+    ["out.csv", "Bank", "Operating", "2026-01-02,Card payment,-25.00"],
+    [
+      "in.csv",
+      "Credit card",
+      "Hotel card",
+      "2026-01-03,Payment received,25.00",
+    ],
+  ]) {
+    await click("Upload");
+    await page.setInputFiles("input[type=file]", {
+      name,
+      mimeType: "text/csv",
+      buffer: Buffer.from("Date,Description,Amount\n" + activity),
+    });
+    await page.selectOption("select[name=source]", source);
+    await page.selectOption("select[name=account_id]", { label: account });
+    await page.fill("input[name=source_date]", "2026-01-03");
+    await click("Preview document");
+    await click("Approve import");
+    await entry(name);
+    await click("Process transactions");
+    await click("Preview transactions");
+    await click("Save to activity");
+    await page.locator(".bank .activity-row").first().waitFor();
+  }
+  await click("Pending review");
+  await page
+    .locator(".activity-row")
+    .filter({ hasText: "Card payment" })
+    .click();
+  await page.locator("dialog .comparison .entry").click();
+  await fits();
+  await click("Confirm match");
+  await page.getByText(/Both sides are saved/).waitFor();
+  await click("Review history");
+  await page
+    .locator(".audit .activity-row")
+    .filter({ hasText: "Credit card payment" })
+    .first()
+    .click();
+  await click("Undo match");
+  await click("Confirm undo");
+  await page.getByText(/Both postings reversed/).waitFor();
+  await click("Pending review");
+  await page
+    .locator(".activity-row")
+    .filter({ hasText: "Payment received" })
+    .waitFor();
+  console.log("Payment matching and undo passed");
+  console.log("Monthly and yearly dashboard checks passed");
+  console.log("SynXis daily report checks passed");
   console.log("Duplicate review checks passed");
   console.log("Import browser checks passed");
   console.log("Account browser checks passed");

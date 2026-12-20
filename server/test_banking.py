@@ -68,6 +68,9 @@ def test_chase_and_corrections(client):
     assert client.post(expense,json=dict(decision="Maintenance")).json()==saved.json()
     assert snapshot()["balance_minor"]=="11845"
     assert snapshot()["expense_minor"]=="500"
+    assert client.get("/api/accounts?through=2024-04-30").json()[0]["expense_minor"] is None
+    yearly = client.get("/api/accounts?through=2024-04-30&yearly=true").json()[0]
+    assert yearly["expense_minor"] == "500" and yearly["balance_minor"] == "11845"
     deposit=url+"/row/2"
     assert client.post(deposit,json=dict(decision="Utilities")).status_code==409
     client.post(deposit,json=dict(decision="Deposit clearing")).raise_for_status()

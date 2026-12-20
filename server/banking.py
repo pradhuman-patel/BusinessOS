@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict
 import bank_balances
 import loans
 import review_history
+import transfers
 from ledger import Ledger, Line, Entry, Posting, MAX_UNITS
 from openings import latest, today
 
@@ -43,7 +44,7 @@ CREATE TABLE IF NOT EXISTS bank_action(
 """
 
 
-SCHEMA += bank_balances.SCHEMA
+SCHEMA += bank_balances.SCHEMA + transfers.SCHEMA
 
 
 class Mapping(BaseModel):
@@ -246,6 +247,7 @@ def existing(db, hotel, account=None):
                     row["status"] = "Duplicate" if review["choice"] == "duplicate" else "Pending"
         if row["status"] not in ("Duplicate", "Reversed", "Possible duplicate"):
             originals.setdefault(key, (row["batch"], row["position"]))
+    transfers.attach(db, hotel, results)
     return results
 
 
@@ -280,6 +282,29 @@ def banking(database, path, start=None):
                         r["status"]="Before opening"
             return rows
 
+    def match_options(db,hotel,batch,position):
+        _,profile=context(db,hotel,batch)
+        rows=existing(db,hotel)
+        loans.match(db,hotel,rows)
+        return profile, transfers.candidates(db,profile,rows,(batch,position))
+
+    @router.get("/{batch}/row/{position}/matches")
+    def matches(batch:str,position:int):
+        with database() as (db,hotel):
+            _,(_,options)=match_options(db,hotel,batch,position)
+            return options
+
+    @router.post("/{batch}/row/{position}/match")
+    def match(batch:str,position:int,partner:transfers.Partner):
+        with database(True) as (db,hotel):
+            profile,(selected,options)=match_options(db,hotel,batch,position)
+            return transfers.post(db,ledger,profile,selected,options,partner)
+
+    @router.post("/transfers/{uid}/undo")
+    def unmatch(uid:str):
+        with database(True) as (db,hotel):
+            return transfers.undo(db,ledger,hotel,uid)
+
     @router.post("/{batch}/row/{position}/duplicate")
     def resolve(batch: str, position: int, review: DuplicateReview):
         with database(True) as (db, hotel):
@@ -289,6 +314,8 @@ def banking(database, path, start=None):
             if not row or (row.get("original_batch"), row.get("original_position")) != (
                     review.original_batch, review.original_position):
                 raise HTTPException(409, "This pair is no longer available. Refresh activity.")
+            if row.get("partner"):
+                raise HTTPException(409,"Undo the transfer match first.")
             if review.revision != row["revision"]:
                 raise HTTPException(409, "This decision changed. Refresh activity.")
             if bool(row.get("resolution")) != (review.choice == "reopen"):
@@ -364,6 +391,10 @@ def post_review(db, ledger, hotel, batch, position, request):
         WHERE r.batch=? AND position=?""",(batch,position)).fetchone()
     if not result:
         raise HTTPException(404,"No processed transaction.")
+    if db.execute("""SELECT 1 FROM active_transfer WHERE hotel=? AND
+            ((outgoing=? AND debit_row=?) OR (incoming=? AND credit_row=?))""",
+            (hotel,batch,position,batch,position)).fetchone():
+        raise HTTPException(409,"Undo the transfer match first.")
     row=json.loads(result["data"])
     if row["status"] == "Possible duplicate":
         resolved = next(r for r in existing(db, hotel, source["account_id"])

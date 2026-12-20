@@ -1,5 +1,8 @@
-import { Imports } from "./Imports";
+import { DepositList, pendingTransactions } from "./Banking";
+import { HotelStatistics, type PeriodSummary } from "./Synxis";
+import { Imports, pendingImports } from "./Imports";
 function currentPage() {
+  if (location.hash === "#statistics") return "Statistics";
   if (location.hash === "#accounts") return "Accounts";
   if (
     ["#transactions", "#upload", "#pending", "#activity", "#reviews"].includes(
@@ -12,11 +15,10 @@ function currentPage() {
 import { OpeningFields, money, localDay, type Opening } from "./Opening";
 import { useEffect, useState, useRef, type FormEvent } from "react";
 import {
+  ChartNoAxesCombined,
   ArrowLeftRight,
   Archive,
   Building2,
-  Check,
-  Circle,
   Coins,
   CreditCard,
   Landmark,
@@ -33,7 +35,6 @@ import {
   Upload,
   Clock3,
   Bell,
-  RotateCcw,
 } from "lucide-react";
 import type { Profile } from "./main";
 
@@ -74,12 +75,7 @@ const navigation = [
   ["Dashboard", LayoutDashboard],
   ["Transactions", ArrowLeftRight],
   ["Accounts", Landmark],
-] as const;
-const metrics = [
-  ["Cash & bank", "Awaiting balances"],
-  ["Operating expenses", "Awaiting transactions"],
-  ["Hotel revenue", "Awaiting PMS reports"],
-  ["Preliminary profit", "Awaiting activity"],
+  ["Statistics", ChartNoAxesCombined],
 ] as const;
 const owed = (kind: Kind) => kind === "Loan" || kind === "Credit card";
 
@@ -304,6 +300,9 @@ export function Dashboard({
   const [search, filter] = useState("");
   const [kind, setKind] = useState("");
   const receipt = useRef("");
+  const [initialRow, setInitialRow] = useState<string>();
+  const [initialFile, setInitialFile] = useState<string>();
+  const [initialDeposit, setInitialDeposit] = useState<string>();
   const [route, setRoute] = useState(location.hash);
   const [notice, tell] = useState("");
   const focusAttention = useRef(false);
@@ -313,6 +312,7 @@ export function Dashboard({
       focusAttention.current = false;
     }
   }, [page]);
+  const [yearly, setYearly] = useState(true);
   const [offset, shift] = useState(0);
   const [year, month] = new Intl.DateTimeFormat("sv-SE", {
     timeZone: hotel.timezone,
@@ -322,27 +322,57 @@ export function Dashboard({
     .format()
     .split("-")
     .map(Number);
-  const period = new Date(year, month - 1 + offset, 1).toLocaleString("en-US", {
-    month: "long",
-    year: "numeric",
-  });
+  const period = yearly
+    ? String(year + offset)
+    : new Date(year, month - 1 + offset, 1).toLocaleString("en-US", {
+        month: "long",
+        year: "numeric",
+      });
   const overview = page === "Dashboard";
+  const statistics = page === "Statistics";
+  const hasPeriod = overview || statistics;
   const cutoff =
-    overview && offset
-      ? new Date(Date.UTC(year, month + offset, 0)).toISOString().slice(0, 10)
+    hasPeriod && offset
+      ? yearly
+        ? year + offset + "-12-31"
+        : new Date(Date.UTC(year, month + offset, 0)).toISOString().slice(0, 10)
       : localDay(hotel);
+  const query = "through=" + cutoff + "&yearly=" + (hasPeriod && yearly);
+  const [daily, setDaily] = useState<PeriodSummary | null>();
+  const [dailyError, setDailyError] = useState(false);
+  useEffect(() => {
+    if (!hasPeriod) return;
+    let active = true;
+    setDaily(undefined);
+    setDailyError(false);
+    fetch("/api/imports/daily-summary?" + query, { cache: "no-store" })
+      .then((res) => {
+        if (!res.ok) throw Error();
+        return res.json();
+      })
+      .then((data) => {
+        if (active) setDaily(data);
+      })
+      .catch(() => {
+        if (active) setDailyError(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [hasPeriod, query]);
+  const reported = yearly ? daily?.ytd : daily?.mtd;
   const request = useRef(0);
   const [loaded, setLoaded] = useState("");
   async function load() {
     const current = ++request.current;
     setStatus("Loading accounts…");
     try {
-      const res = await fetch("/api/accounts?through=" + cutoff);
+      const res = await fetch("/api/accounts?" + query);
       if (!res.ok) throw Error();
       const list = await res.json();
       if (current !== request.current) return;
       setRows(list);
-      setLoaded(cutoff);
+      setLoaded(query);
       setStatus("");
     } catch {
       if (current === request.current) setStatus("Accounts unavailable");
@@ -350,9 +380,12 @@ export function Dashboard({
   }
   useEffect(() => {
     void load();
-  }, [cutoff, page]);
+  }, [query, page]);
   useEffect(() => {
     function navigate() {
+      if (location.hash !== "#transactions") setInitialFile(undefined);
+      if (location.hash !== "#pending") setInitialRow(undefined);
+      if (location.hash !== "#pending") setInitialDeposit(undefined);
       setPage(currentPage());
       setRoute(location.hash);
       tell("");
@@ -360,37 +393,96 @@ export function Dashboard({
       filter("");
       setKind("");
       setAccount(undefined);
+      setCoverage("");
       window.scrollTo(0, 0);
     }
     window.addEventListener("hashchange", navigate);
     return () => window.removeEventListener("hashchange", navigate);
   }, []);
   const active =
-    loaded === cutoff && !status ? rows.filter((r) => !r.archived) : [];
+    loaded === query && !status ? rows.filter((r) => !r.archived) : [];
   const format = money(hotel.currency);
   const bankThrough = active
     .map((a) => a.bank_through || "")
     .sort()
     .at(-1);
+  const [coverageName, setCoverage] = useState("");
+  const coverageDialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (coverageName) coverageDialog.current?.showModal();
+  }, [coverageName]);
+  const coverage = [
+    {
+      name: "Revenue through",
+      date: daily?.latest,
+      details: dailyError
+        ? "Daily reports unavailable."
+        : daily === undefined
+          ? "Loading daily reports…"
+          : daily
+            ? `Latest approved SynXis report for ${period} · ${daily.latest}. BusinessOS has ${daily.days} approved ${daily.days === 1 ? "day" : "days"} in this period. Earlier dates may be missing.`
+            : `No posted daily reports for ${period}.`,
+    },
+    {
+      name: "Bank activity through",
+      date: bankThrough,
+      details:
+        status ||
+        (bankThrough
+          ? `Latest processed bank or card activity across active accounts · ${bankThrough}. Each account may have a different coverage date.`
+          : `No processed bank or card activity through ${cutoff}.`),
+    },
+    {
+      name: "Reconciled through",
+      date: null,
+      details:
+        "No reconciled statements. Statement reconciliation is not yet available. Processing a transaction file does not reconcile an account.",
+    },
+  ];
+  const currentCoverage = coverage.find((item) => item.name === coverageName);
   const expenses =
-    loaded === cutoff && !status
+    loaded === query && !status
       ? rows.filter((a) => a.expense_minor != null)
       : [];
-  const verified = active.filter((r) => r.balance_minor != null);
+  const [reviews, setReviews] = useState<
+    Awaited<ReturnType<typeof pendingTransactions>>
+  >([]);
+  const [files, setFiles] = useState<
+    Awaited<ReturnType<typeof pendingImports>>
+  >([]);
+  const [checking, setChecking] = useState("Checking pending items…");
+  useEffect(() => {
+    if (!overview) return;
+    let current = true;
+    setChecking("Checking pending items…");
+    Promise.all([pendingTransactions(), pendingImports()])
+      .then(([items, batches]) => {
+        if (!current) return;
+        setReviews(items);
+        setFiles(batches);
+        setChecking("");
+      })
+      .catch(() => {
+        if (current)
+          setChecking("Pending items unavailable. Refresh to retry.");
+      });
+    return () => {
+      current = false;
+    };
+  }, [overview]);
+  const missing = active.filter((a) => !a.opening);
+  const deposits = active.flatMap((a) =>
+    (a.pending_deposits ?? []).map((d) => ({ ...d, account: a.name })),
+  );
+  function showDeposit(id: string) {
+    setInitialDeposit(id);
+    location.hash = "pending";
+  }
   function displayed(r: Account) {
     return r.bank_snapshot && !r.bank_snapshot.issue
       ? r.bank_snapshot.minor
       : r.balance_minor;
   }
-  const pending = active.flatMap((a) =>
-    (a.pending_deposits ?? []).map((p) => ({ ...p, account: a.name })),
-  );
-  const snapshots = active.filter(
-    (a) =>
-      a.kind !== "Loan" &&
-      a.bank_snapshot?.minor != null &&
-      !a.bank_snapshot.issue,
-  );
   function total(group: Account[]) {
     const known = group.filter((r) => displayed(r) != null);
     return {
@@ -438,7 +530,7 @@ export function Dashboard({
     });
   }
   function save(a: Account) {
-    if (cutoff !== localDay(hotel)) void load();
+    if ((overview && yearly) || cutoff !== localDay(hotel)) void load();
     else
       setRows((old) =>
         [...old.filter((r) => r.id !== a.id), a].sort((a, b) =>
@@ -534,6 +626,9 @@ export function Dashboard({
               timezone={hotel.timezone}
               key={route}
               route={route}
+              initialRow={initialRow}
+              initialFile={initialFile}
+              initialDeposit={initialDeposit}
               currency={hotel.currency}
               reload={load}
               accountStatus={status}
@@ -545,363 +640,383 @@ export function Dashboard({
             <>
               <div className="line heading">
                 <div>
-                  <h1>{overview ? "Financial overview" : "Accounts"}</h1>
+                  <h1>{overview ? "Financial overview" : page}</h1>
                 </div>
-                {overview ? (
-                  <div className="period">
-                    <button
-                      className="plain"
-                      aria-label="Previous month"
-                      onClick={() => shift(offset - 1)}
+                {hasPeriod ? (
+                  <div className="period-controls">
+                    <div
+                      className="period-switch"
+                      role="group"
+                      aria-label="Dashboard period"
                     >
-                      <ChevronLeft size={16} />
-                    </button>
-                    <CalendarDays size={16} />
-                    {period}
-                    <button
-                      className="plain"
-                      aria-label="Next month"
-                      disabled={!offset}
-                      onClick={() => shift(offset + 1)}
-                    >
-                      <ChevronRight size={16} />
-                    </button>
+                      {[false, true].map((annual) => (
+                        <button
+                          key={String(annual)}
+                          aria-pressed={annual === yearly}
+                          onClick={() => {
+                            if (annual === yearly) return;
+                            shift(
+                              annual
+                                ? Math.floor((month - 1 + offset) / 12)
+                                : offset === 0
+                                  ? 0
+                                  : offset * 12 + 12 - month,
+                            );
+                            setYearly(annual);
+                          }}
+                        >
+                          {annual ? "Yearly" : "Monthly"}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="period">
+                      <button
+                        className="plain"
+                        aria-label={yearly ? "Previous year" : "Previous month"}
+                        onClick={() => shift(offset - 1)}
+                      >
+                        <ChevronLeft size={16} />
+                      </button>
+                      <CalendarDays size={16} />
+                      {period}
+                      <button
+                        className="plain"
+                        aria-label={yearly ? "Next year" : "Next month"}
+                        disabled={!offset}
+                        onClick={() => shift(offset + 1)}
+                      >
+                        <ChevronRight size={16} />
+                      </button>
+                    </div>
                   </div>
                 ) : (
                   addButton
                 )}
               </div>
-              {overview && (
-                <div className="metrics">
-                  {metrics.map(([label, hint]) => (
-                    <section key={label}>
-                      <div>{label}</div>
-                      {label === "Operating expenses" && expenses.length ? (
-                        <>
-                          <strong className="money">
-                            {format(
-                              expenses.reduce(
-                                (sum, a) => sum + BigInt(a.expense_minor!),
-                                0n,
-                              ),
-                            )}
-                          </strong>
-                          <p>Posted bank & card expenses · preliminary</p>
-                        </>
-                      ) : label === "Cash & bank" && bank.value !== null ? (
-                        <>
-                          <strong className="money">
-                            {format(bank.value)}
-                          </strong>
-                          <p>
-                            {bank.partial ? "Partial · " : ""}
-                            {snapshots.length
-                              ? "Latest CSV balances · see dates below"
-                              : "Ledger · " + cutoff}
-                          </p>
-                        </>
+              {statistics ? (
+                <HotelStatistics
+                  summary={daily}
+                  reported={reported}
+                  yearly={yearly}
+                  currency={hotel.currency}
+                  error={dailyError}
+                />
+              ) : (
+                <>
+                  {overview && (
+                    <div className="metrics">
+                      {[
+                        [
+                          "Cash & bank",
+                          bank.value === null ? null : amount(bank),
+                        ],
+                        [
+                          "Operating expenses",
+                          expenses.length
+                            ? format(
+                                expenses.reduce(
+                                  (sum, a) => sum + BigInt(a.expense_minor!),
+                                  0n,
+                                ),
+                              )
+                            : null,
+                        ],
+                        [
+                          "Hotel revenue",
+                          reported ? format(BigInt(reported.net)) : null,
+                        ],
+                        ["Preliminary profit", null],
+                      ].map(([label, value]) => (
+                        <section key={label}>
+                          <div>{label}</div>
+                          {value === null ? (
+                            <strong aria-label="Unavailable">—</strong>
+                          ) : (
+                            <strong className="money">{value}</strong>
+                          )}
+                        </section>
+                      ))}
+                    </div>
+                  )}
+                  {overview && active.some((r) => displayed(r) != null) && (
+                    <section className="coverage balance-summary">
+                      <div>
+                        <h2>Active balances</h2>
+                      </div>
+                      <div>
+                        Credit cards owed<p>{amount(cards)}</p>
+                      </div>
+                      <div>
+                        Loan principal owed<p>{amount(loans)}</p>
+                      </div>
+                      <div>
+                        Cash less cards and loans
+                        <p>{net === null ? "—" : format(net)}</p>
+                      </div>
+                      <a href="#accounts">
+                        Review accounts <ArrowRight size={15} />
+                      </a>
+                    </section>
+                  )}
+                  <DepositList
+                    accounts={active}
+                    currency={hotel.currency}
+                    open={showDeposit}
+                  />
+                  <div role="status">{notice}</div>
+                  <div className={overview ? "panels" : ""}>
+                    <section className="directory">
+                      <div className="line">
+                        <h2>
+                          {overview
+                            ? "Financial accounts"
+                            : "Account directory"}
+                        </h2>
+                        {overview ? (
+                          <a href="#accounts">
+                            View all <ArrowRight size={15} />
+                          </a>
+                        ) : (
+                          <button
+                            className="secondary"
+                            aria-pressed={archive}
+                            onClick={() => {
+                              showArchive(!archive);
+                              filter("");
+                              setKind("");
+                            }}
+                          >
+                            {archive ? "Show active" : "Archived"} (
+                            {archive
+                              ? active.length
+                              : rows.length - active.length}
+                            )
+                          </button>
+                        )}
+                      </div>
+                      {!overview && (
+                        <div className="filters">
+                          <Input
+                            type="search"
+                            aria-label="Search accounts"
+                            value={search}
+                            placeholder="Search accounts"
+                            onChange={(e) => filter(e.target.value)}
+                          />
+                          <select
+                            aria-label="Filter by type"
+                            value={kind}
+                            onChange={(e) => setKind(e.target.value)}
+                          >
+                            <option value="">All types</option>
+                            {Object.keys(types).map((t) => (
+                              <option key={t}>{t}</option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+                      {archive && !overview && <h3>Archived accounts</h3>}
+                      {status ? (
+                        <div className="empty">
+                          {status}
+                          {status === "Accounts unavailable" && (
+                            <button onClick={load}>Retry</button>
+                          )}
+                        </div>
+                      ) : visible.length ? (
+                        visible.map((r) => {
+                          const Icon = types[r.kind];
+                          return (
+                            <button
+                              className="entry"
+                              key={r.id}
+                              onClick={() => setAccount(r)}
+                            >
+                              <span className="tile">
+                                <Icon size={20} />
+                              </span>
+                              <span className="grow">
+                                {r.name}
+                                <small>{r.kind}</small>
+                              </span>
+                              <span className="amount">
+                                {displayed(r) == null
+                                  ? "—"
+                                  : format(BigInt(displayed(r)!))}
+                              </span>
+                              <ChevronRight size={16} />
+                            </button>
+                          );
+                        })
                       ) : (
-                        <>
-                          <strong aria-label="Unavailable">—</strong>
-                          <p>{hint}</p>
-                        </>
+                        <div className="empty">
+                          {!active.length && !archive ? (
+                            <>
+                              <h3>
+                                {rows.length
+                                  ? "No active accounts"
+                                  : "Add your first account"}
+                              </h3>
+                              <p>
+                                Track checking, savings, credit cards, loans and
+                                cash in one place.
+                              </p>
+                              {overview && addButton}
+                            </>
+                          ) : (
+                            <p>
+                              {archive && !rows.some((r) => r.archived)
+                                ? "No archived accounts."
+                                : "No matching accounts."}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                      {overview && active.length > 0 && (
+                        <div className="pt-4">{addButton}</div>
                       )}
                     </section>
-                  ))}
-                </div>
-              )}
-              {overview && active.some((r) => displayed(r) != null) && (
-                <section className="coverage balance-summary">
-                  <div>
-                    <h2>Active balances</h2>
-                    <p>
-                      {hotel.currency} · {cutoff}
-                    </p>
-                  </div>
-                  <div>
-                    Credit cards owed<p>{amount(cards)}</p>
-                  </div>
-                  <div>
-                    Loan principal owed<p>{amount(loans)}</p>
-                    {active
-                      .filter(
-                        (a) =>
-                          a.kind === "Loan" &&
-                          a.bank_snapshot &&
-                          !a.bank_snapshot.issue,
-                      )
-                      .map((a) => (
-                        <small key={a.id}>
-                          {a.name} · CSV {a.bank_snapshot!.date}
-                        </small>
-                      ))}
-                  </div>
-                  <div>
-                    Cash less cards and loans
-                    <p>{net === null ? "—" : format(net)}</p>
-                  </div>
-                  <a href="#accounts">
-                    Review accounts <ArrowRight size={15} />
-                  </a>
-                </section>
-              )}
-              {pending.map((p) => (
-                <section key={p.id} className="coverage balance-summary">
-                  <div>
-                    <h2>Pending merchant deposit</h2>
-                    <p>
-                      {p.account} · Since {p.since}
-                    </p>
-                  </div>
-                  <strong>{format(BigInt(p.minor))}</strong>
-                  <p>Tracked separately. No revenue recorded.</p>
-                  <a href="#pending">
-                    Review deposit <ArrowRight size={15} />
-                  </a>
-                </section>
-              ))}
-              <div role="status">{notice}</div>
-              <div className={overview ? "panels" : ""}>
-                <section className="directory">
-                  <div className="line">
-                    <h2>
-                      {overview ? "Financial accounts" : "Account directory"}
-                    </h2>
-                    {overview ? (
-                      <a href="#accounts">
-                        View all <ArrowRight size={15} />
-                      </a>
-                    ) : (
-                      <button
-                        className="secondary"
-                        aria-pressed={archive}
-                        onClick={() => {
-                          showArchive(!archive);
-                          filter("");
-                          setKind("");
-                        }}
-                      >
-                        {archive ? "Show active" : "Archived"} (
-                        {archive ? active.length : rows.length - active.length})
-                      </button>
-                    )}
-                  </div>
-                  {!overview && (
-                    <div className="filters">
-                      <Input
-                        type="search"
-                        aria-label="Search accounts"
-                        value={search}
-                        placeholder="Search accounts"
-                        onChange={(e) => filter(e.target.value)}
-                      />
-                      <select
-                        aria-label="Filter by type"
-                        value={kind}
-                        onChange={(e) => setKind(e.target.value)}
-                      >
-                        <option value="">All types</option>
-                        {Object.keys(types).map((t) => (
-                          <option key={t}>{t}</option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-                  {archive && !overview && <h3>Archived accounts</h3>}
-                  {status ? (
-                    <div className="empty">
-                      {status}
-                      {status === "Accounts unavailable" && (
-                        <button onClick={load}>Retry</button>
-                      )}
-                    </div>
-                  ) : visible.length ? (
-                    visible.map((r) => {
-                      const Icon = types[r.kind];
-                      return (
-                        <button
-                          className="entry"
-                          key={r.id}
-                          onClick={() => setAccount(r)}
-                        >
-                          <span className="tile">
-                            <Icon size={20} />
-                          </span>
-                          <span className="grow">
-                            {r.name}
-                            <small>
-                              {[
-                                r.kind,
-                                r.institution,
-                                r.last4 && "•••• " + r.last4,
-                              ]
-                                .filter(Boolean)
-                                .join(" · ")}
-                            </small>
-                            {(!overview || !r.opening || !r.bank_snapshot) && (
-                              <small>
-                                {r.opening
-                                  ? (r.balance_minor == null
-                                      ? "Opens "
-                                      : "Verified opening · ") + r.opening.as_of
-                                  : "Opening balance needed"}
-                              </small>
+                    {overview && (
+                      <section id="attention" tabIndex={-1}>
+                        <h2>Needs attention</h2>
+                        {status || checking || loaded !== query ? (
+                          <p>{status || checking || "Loading…"}</p>
+                        ) : (
+                          <div className="pending-tasks">
+                            {!active.length && (
+                              <button className="task" onClick={add}>
+                                Set up a financial account
+                                <ChevronRight size={16} />
+                              </button>
                             )}
-                            {r.bank_snapshot?.issue && (
-                              <small className="bank-warning">
-                                {r.bank_snapshot.issue} · Showing ledger
-                              </small>
-                            )}
-                            {r.bank_snapshot?.minor != null &&
-                              !r.bank_snapshot.issue && (
-                                <small>
-                                  CSV · {r.bank_snapshot.date} · row{" "}
-                                  {r.bank_snapshot.position}
-                                  {r.balance_minor != null &&
-                                    r.balance_minor !==
-                                      r.bank_snapshot.minor && (
-                                      <span className="bank-warning">
-                                        {" "}
-                                        · Ledger{" "}
-                                        {format(BigInt(r.balance_minor))} ·
-                                        Difference{" "}
-                                        {format(
-                                          BigInt(r.bank_snapshot.minor) -
-                                            BigInt(r.balance_minor),
-                                        )}
-                                      </span>
-                                    )}
-                                </small>
-                              )}
-                            {!overview && r.bank_through && (
-                              <small>Processed through {r.bank_through}</small>
-                            )}
-                          </span>
-                          {r.archived ? (
-                            <RotateCcw size={16} />
-                          ) : (
-                            <span className="amount">
-                              {displayed(r) == null
-                                ? "—"
-                                : format(BigInt(displayed(r)!))}
-                              <small>
-                                {owed(r.kind)
-                                  ? "Owed"
-                                  : r.bank_snapshot?.minor != null &&
-                                      !r.bank_snapshot.issue
-                                    ? "Bank balance"
-                                    : "Ledger balance"}
-                              </small>
-                            </span>
-                          )}
-                          <ChevronRight size={16} />
-                        </button>
-                      );
-                    })
-                  ) : (
-                    <div className="empty">
-                      {!active.length && !archive ? (
-                        <>
-                          <h3>
-                            {rows.length
-                              ? "No active accounts"
-                              : "Add your first account"}
-                          </h3>
-                          <p>
-                            Track checking, savings, credit cards, loans and
-                            cash in one place.
-                          </p>
-                          {overview && addButton}
-                        </>
-                      ) : (
-                        <p>
-                          {archive && !rows.some((r) => r.archived)
-                            ? "No archived accounts."
-                            : "No matching accounts."}
-                        </p>
-                      )}
-                    </div>
-                  )}
-                  {overview && active.length > 0 && (
-                    <div className="pt-4">{addButton}</div>
-                  )}
-                </section>
-                {overview && (
-                  <section id="attention" tabIndex={-1}>
-                    <h2>Needs attention</h2>
-                    <a href="#pending">
-                      Review pending transactions <ArrowRight size={16} />
-                    </a>
-                    {(!active.length || verified.length !== active.length) && (
-                      <span className="badge">Incomplete setup</span>
-                    )}
-                    {[
-                      "Hotel profile",
-                      "Financial accounts",
-                      "Opening balances",
-                    ].map((label, i) => {
-                      const complete =
-                        i === 0 ||
-                        (i === 2 &&
-                          active.length > 0 &&
-                          verified.length === active.length) ||
-                        (i === 1 && active.length > 0);
-                      return (
-                        <div className="task" key={label}>
-                          {complete ? (
-                            <Check size={20} />
-                          ) : (
-                            <Circle size={18} />
-                          )}
-                          <div>
-                            {label}
-                            <p>
-                              {i === 0
-                                ? hotel.rooms + " rooms · " + hotel.currency
-                                : i === 1
-                                  ? status ||
-                                    (complete
-                                      ? active.length + " active"
-                                      : "Add an account to continue")
-                                  : verified.length +
-                                    " of " +
-                                    active.length +
-                                    " verified by " +
-                                    cutoff}
-                            </p>
+                            {missing.map((a) => (
+                              <button
+                                key={a.id}
+                                className="task"
+                                onClick={() => setAccount(a)}
+                              >
+                                Enter opening balance · {a.name}
+                                <ChevronRight size={16} />
+                              </button>
+                            ))}
+                            {files.map((f) => (
+                              <button
+                                className="task"
+                                key={f.id}
+                                onClick={() => {
+                                  setInitialFile(f.id);
+                                  location.hash = "transactions";
+                                }}
+                              >
+                                Process {f.filename}
+                                <ChevronRight size={16} />
+                              </button>
+                            ))}
+                            {deposits.map((d) => (
+                              <button
+                                key={d.id}
+                                className="task"
+                                onClick={() => showDeposit(d.id)}
+                              >
+                                Merchant deposit · {d.account} ·{" "}
+                                {format(BigInt(d.minor))}
+                                <ChevronRight size={16} />
+                              </button>
+                            ))}
+                            {reviews.map((r) => {
+                              const id = r.batch + ":" + r.position;
+                              return (
+                                <button
+                                  key={id}
+                                  className="task"
+                                  onClick={() => {
+                                    setInitialRow(id);
+                                    location.hash = "pending";
+                                  }}
+                                >
+                                  <span className="activity-description">
+                                    {r.status === "Possible duplicate"
+                                      ? "Possible duplicate"
+                                      : "Review"}{" "}
+                                    · {r.description}
+                                  </span>
+                                  <span className="signed">
+                                    {format(BigInt(r.amount))}
+                                  </span>
+                                  <ChevronRight size={16} />
+                                </button>
+                              );
+                            })}
+                            {!!active.length &&
+                              !missing.length &&
+                              !files.length &&
+                              !reviews.length &&
+                              !deposits.length && <p>No pending items.</p>}
                           </div>
-                        </div>
-                      );
-                    })}
-                    <a href="#transactions">
-                      Import history <ArrowRight size={15} />
-                    </a>
-                  </section>
-                )}
-              </div>
-              {overview && (
-                <section className="coverage">
-                  <h2>
-                    <Clock3 size={18} />
-                    Data coverage
-                  </h2>
-                  {[
-                    "Revenue through",
-                    "Bank activity through",
-                    "Reconciled through",
-                  ].map((label, i) => (
-                    <div key={label}>
-                      {label}
-                      <p>
-                        {i === 1 && bankThrough
-                          ? bankThrough + " · latest processed"
-                          : i === 2
-                            ? "No statements"
-                            : "No posted activity"}
-                      </p>
-                    </div>
-                  ))}
-                </section>
+                        )}
+                      </section>
+                    )}
+                  </div>
+                  {overview && (
+                    <section className="coverage">
+                      <h2>
+                        <Clock3 size={18} />
+                        Data coverage
+                      </h2>
+                      {coverage.map((item) => (
+                        <button
+                          key={item.name}
+                          className="coverage-item"
+                          onClick={() => setCoverage(item.name)}
+                        >
+                          <span>{item.name}</span>
+                          <span>{item.date || "—"}</span>
+                        </button>
+                      ))}
+                      {currentCoverage && (
+                        <dialog
+                          ref={coverageDialog}
+                          aria-label={currentCoverage.name}
+                          onClose={() => setCoverage("")}
+                        >
+                          <h2>{currentCoverage.name}</h2>
+                          <p>{currentCoverage.details}</p>
+                          {currentCoverage.name === "Bank activity through" &&
+                            !status && (
+                              <dl>
+                                {active
+                                  .filter(
+                                    (a) =>
+                                      a.bank_through ||
+                                      [
+                                        "Checking",
+                                        "Savings",
+                                        "Credit card",
+                                      ].includes(a.kind),
+                                  )
+                                  .map((a) => (
+                                    <div key={a.id}>
+                                      <dt>{a.name}</dt>
+                                      <dd>
+                                        {a.bank_through ||
+                                          "No processed activity"}
+                                      </dd>
+                                    </div>
+                                  ))}
+                              </dl>
+                            )}
+                          <div className="actions">
+                            <button
+                              onClick={() => coverageDialog.current?.close()}
+                            >
+                              Close
+                            </button>
+                          </div>
+                        </dialog>
+                      )}
+                    </section>
+                  )}
+                </>
               )}
             </>
           )}
