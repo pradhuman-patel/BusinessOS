@@ -1,3 +1,14 @@
+import { Imports } from "./Imports";
+function currentPage() {
+  if (location.hash === "#accounts") return "Accounts";
+  if (
+    ["#transactions", "#upload", "#pending", "#activity"].includes(
+      location.hash,
+    )
+  )
+    return "Transactions";
+  return "Dashboard";
+}
 import { OpeningFields, money, localDay, type Opening } from "./Opening";
 import { useEffect, useState, useRef, type FormEvent } from "react";
 import {
@@ -47,6 +58,16 @@ const types = {
 type Kind = keyof typeof types;
 type Account = {
   opening?: Opening | null;
+  expense_minor?: string | null;
+  bank_snapshot?: {
+    date: string;
+    minor?: string;
+    issue?: string;
+    batch?: string;
+    position?: number;
+  } | null;
+  pending_deposits?: { id: string; minor: string; since: string }[];
+  bank_through?: string | null;
   balance_minor?: string | null;
   id: string;
   name: string;
@@ -285,12 +306,12 @@ export function Dashboard({
   const [rows, setRows] = useState<Account[]>([]);
   const [status, setStatus] = useState("Loading accounts…");
   const [account, setAccount] = useState<Account>();
-  const [page, setPage] = useState(
-    location.hash === "#accounts" ? "Accounts" : "Dashboard",
-  );
+  const [page, setPage] = useState(currentPage());
   const [archive, showArchive] = useState(false);
   const [search, filter] = useState("");
   const [kind, setKind] = useState("");
+  const receipt = useRef("");
+  const [route, setRoute] = useState(location.hash);
   const [notice, tell] = useState("");
   const focusAttention = useRef(false);
   useEffect(() => {
@@ -336,10 +357,11 @@ export function Dashboard({
   }
   useEffect(() => {
     void load();
-  }, [cutoff]);
+  }, [cutoff, page]);
   useEffect(() => {
     function navigate() {
-      setPage(location.hash === "#accounts" ? "Accounts" : "Dashboard");
+      setPage(currentPage());
+      setRoute(location.hash);
       tell("");
       showArchive(false);
       filter("");
@@ -353,14 +375,33 @@ export function Dashboard({
   const active =
     loaded === cutoff && !status ? rows.filter((r) => !r.archived) : [];
   const format = money(hotel.currency);
+  const bankThrough = active
+    .map((a) => a.bank_through || "")
+    .sort()
+    .at(-1);
+  const expenses =
+    loaded === cutoff && !status
+      ? rows.filter((a) => a.expense_minor != null)
+      : [];
   const verified = active.filter((r) => r.balance_minor != null);
+  function displayed(r: Account) {
+    return r.bank_snapshot && !r.bank_snapshot.issue
+      ? r.bank_snapshot.minor
+      : r.balance_minor;
+  }
+  const pending = active.flatMap((a) =>
+    (a.pending_deposits ?? []).map((p) => ({ ...p, account: a.name })),
+  );
+  const snapshots = active.filter(
+    (a) => a.bank_snapshot?.minor != null && !a.bank_snapshot.issue,
+  );
   function total(group: Account[]) {
-    const known = group.filter((r) => r.balance_minor != null);
+    const known = group.filter((r) => displayed(r) != null);
     return {
       count: group.length,
       partial: known.length < group.length,
       value: known.length
-        ? known.reduce((sum, r) => sum + BigInt(r.balance_minor!), 0n)
+        ? known.reduce((sum, r) => sum + BigInt(displayed(r)!), 0n)
         : null,
     };
   }
@@ -436,14 +477,19 @@ export function Dashboard({
         </div>
         <nav aria-label="Main">
           {navigation.map(([label, Icon]) => {
-            const ready = ["Dashboard", "Accounts"].includes(label);
+            const ready = ["Dashboard", "Accounts", "Transactions"].includes(
+              label,
+            );
             return (
               <button
                 key={label}
                 disabled={!ready}
                 title={ready ? label : "Coming soon"}
                 aria-current={page === label ? "page" : undefined}
-                onClick={() => (location.hash = label.toLowerCase())}
+                onClick={() =>
+                  (location.hash =
+                    label === "Transactions" ? "pending" : label.toLowerCase())
+                }
               >
                 <Icon size={19} />
                 {label}
@@ -475,9 +521,9 @@ export function Dashboard({
           </div>
           <div className="actions">
             <button
-              disabled
-              title="Document imports coming soon"
-              className="secondary"
+              onClick={() => (location.hash = "upload")}
+              aria-label="Upload"
+              className="upload-link"
             >
               <Upload size={16} />
               Upload
@@ -513,281 +559,383 @@ export function Dashboard({
           </div>
         </header>
         <main>
-          <div className="line heading">
-            <div>
-              <h1>{overview ? "Financial overview" : "Accounts"}</h1>
-              <p>
-                {overview
-                  ? "Your hotel’s financial activity at a glance."
-                  : "Manage bank accounts, cards, loans and cash."}
-              </p>
-            </div>
-            {overview ? (
-              <div className="period">
-                <button
-                  className="plain"
-                  aria-label="Previous month"
-                  onClick={() => shift(offset - 1)}
-                >
-                  <ChevronLeft size={16} />
-                </button>
-                <CalendarDays size={16} />
-                {period}
-                <button
-                  className="plain"
-                  aria-label="Next month"
-                  disabled={!offset}
-                  onClick={() => shift(offset + 1)}
-                >
-                  <ChevronRight size={16} />
-                </button>
-              </div>
-            ) : (
-              addButton
-            )}
-          </div>
-          {overview && (
-            <div className="metrics">
-              {metrics.map(([label, Icon, hint]) => (
-                <section key={label}>
-                  <div className="line">
-                    {label}
-                    <span className="tile">
-                      <Icon size={19} />
-                    </span>
-                  </div>
-                  {label === "Cash & bank" && bank.value !== null ? (
-                    <>
-                      <strong className="money">{format(bank.value)}</strong>
-                      <p>
-                        {bank.partial ? "Partial · " : ""}As of {cutoff}
-                      </p>
-                    </>
-                  ) : (
-                    <>
-                      <strong aria-label="Unavailable">—</strong>
-                      <p>{hint}</p>
-                    </>
-                  )}
-                </section>
-              ))}
-            </div>
-          )}
-          {overview && verified.length > 0 && (
-            <section className="coverage balance-summary">
-              <div>
-                <h2>Active balances</h2>
-                <p>
-                  {hotel.currency} · {cutoff}
-                </p>
-              </div>
-              <div>
-                Credit cards owed<p>{amount(cards)}</p>
-              </div>
-              <div>
-                Loan principal owed<p>{amount(loans)}</p>
-              </div>
-              <div>
-                Cash less cards and loans
-                <p>{net === null ? "—" : format(net)}</p>
-              </div>
-              <a href="#accounts">
-                Review accounts <ArrowRight size={15} />
-              </a>
-            </section>
-          )}
-          <div role="status">{notice}</div>
-          <div className={overview ? "panels" : ""}>
-            <section className="directory">
-              <div className="line">
-                <h2>{overview ? "Financial accounts" : "Account directory"}</h2>
+          {page === "Transactions" ? (
+            <Imports
+              key={route}
+              route={route}
+              currency={hotel.currency}
+              reload={load}
+              accountStatus={status}
+              receipt={receipt}
+              accounts={active}
+              upload={route === "#upload"}
+            />
+          ) : (
+            <>
+              <div className="line heading">
+                <div>
+                  <h1>{overview ? "Financial overview" : "Accounts"}</h1>
+                  <p>
+                    {overview
+                      ? "Your hotel’s financial activity at a glance."
+                      : "Manage bank accounts, cards, loans and cash."}
+                  </p>
+                </div>
                 {overview ? (
-                  <a href="#accounts">
-                    View all <ArrowRight size={15} />
-                  </a>
-                ) : (
-                  <button
-                    className="secondary"
-                    aria-pressed={archive}
-                    onClick={() => {
-                      showArchive(!archive);
-                      filter("");
-                      setKind("");
-                    }}
-                  >
-                    {archive ? "Show active" : "Archived"} (
-                    {archive ? active.length : rows.length - active.length})
-                  </button>
-                )}
-              </div>
-              {!overview && (
-                <div className="filters">
-                  <Input
-                    type="search"
-                    aria-label="Search accounts"
-                    value={search}
-                    placeholder="Search accounts"
-                    onChange={(e) => filter(e.target.value)}
-                  />
-                  <select
-                    aria-label="Filter by type"
-                    value={kind}
-                    onChange={(e) => setKind(e.target.value)}
-                  >
-                    <option value="">All types</option>
-                    {Object.keys(types).map((t) => (
-                      <option key={t}>{t}</option>
-                    ))}
-                  </select>
-                </div>
-              )}
-              {archive && !overview && <h3>Archived accounts</h3>}
-              {status ? (
-                <div className="empty">
-                  {status}
-                  {status === "Accounts unavailable" && (
-                    <button onClick={load}>Retry</button>
-                  )}
-                </div>
-              ) : visible.length ? (
-                visible.map((r) => {
-                  const Icon = types[r.kind];
-                  return (
+                  <div className="period">
                     <button
-                      className="entry"
-                      key={r.id}
-                      onClick={() => setAccount(r)}
+                      className="plain"
+                      aria-label="Previous month"
+                      onClick={() => shift(offset - 1)}
                     >
-                      <span className="tile">
-                        <Icon size={20} />
-                      </span>
-                      <span className="grow">
-                        {r.name}
-                        <small>
-                          {[r.kind, r.institution, r.last4 && "•••• " + r.last4]
-                            .filter(Boolean)
-                            .join(" · ")}
-                        </small>
-                        <small>
-                          {r.opening
-                            ? (r.balance_minor == null
-                                ? "Opens "
-                                : "Verified opening · ") + r.opening.as_of
-                            : "Opening balance needed"}
-                        </small>
-                        {!overview && (
-                          <small>
-                            Last import: None · Last reconciliation: None
-                          </small>
-                        )}
-                      </span>
-                      {r.archived ? (
-                        <RotateCcw size={16} />
-                      ) : (
-                        <span className="amount">
-                          {r.balance_minor == null
-                            ? "—"
-                            : format(BigInt(r.balance_minor))}
-                          <small>{owed(r.kind) ? "Owed" : "Balance"}</small>
-                        </span>
-                      )}
+                      <ChevronLeft size={16} />
+                    </button>
+                    <CalendarDays size={16} />
+                    {period}
+                    <button
+                      className="plain"
+                      aria-label="Next month"
+                      disabled={!offset}
+                      onClick={() => shift(offset + 1)}
+                    >
                       <ChevronRight size={16} />
                     </button>
-                  );
-                })
-              ) : (
-                <div className="empty">
-                  {!active.length && !archive ? (
-                    <>
-                      <div className="cards">
-                        <CreditCard />
-                        <Landmark />
+                  </div>
+                ) : (
+                  addButton
+                )}
+              </div>
+              {overview && (
+                <div className="metrics">
+                  {metrics.map(([label, Icon, hint]) => (
+                    <section key={label}>
+                      <div className="line">
+                        {label}
+                        <span className="tile">
+                          <Icon size={19} />
+                        </span>
                       </div>
-                      <h3>
-                        {rows.length
-                          ? "No active accounts"
-                          : "Add your first account"}
-                      </h3>
-                      <p>
-                        Track checking, savings, credit cards, loans and cash in
-                        one place.
-                      </p>
-                      {overview && addButton}
-                    </>
-                  ) : (
-                    <p>
-                      {archive && !rows.some((r) => r.archived)
-                        ? "No archived accounts."
-                        : "No matching accounts."}
-                    </p>
-                  )}
+                      {label === "Operating expenses" && expenses.length ? (
+                        <>
+                          <strong className="money">
+                            {format(
+                              expenses.reduce(
+                                (sum, a) => sum + BigInt(a.expense_minor!),
+                                0n,
+                              ),
+                            )}
+                          </strong>
+                          <p>Posted bank & card expenses · preliminary</p>
+                        </>
+                      ) : label === "Cash & bank" && bank.value !== null ? (
+                        <>
+                          <strong className="money">
+                            {format(bank.value)}
+                          </strong>
+                          <p>
+                            {bank.partial ? "Partial · " : ""}
+                            {snapshots.length
+                              ? "Latest CSV balances · see dates below"
+                              : "Ledger · " + cutoff}
+                          </p>
+                        </>
+                      ) : (
+                        <>
+                          <strong aria-label="Unavailable">—</strong>
+                          <p>{hint}</p>
+                        </>
+                      )}
+                    </section>
+                  ))}
                 </div>
               )}
-              {overview && active.length > 0 && (
-                <div className="pt-4">{addButton}</div>
+              {overview && verified.length > 0 && (
+                <section className="coverage balance-summary">
+                  <div>
+                    <h2>Active balances</h2>
+                    <p>
+                      {hotel.currency} · {cutoff}
+                    </p>
+                  </div>
+                  <div>
+                    Credit cards owed<p>{amount(cards)}</p>
+                  </div>
+                  <div>
+                    Loan principal owed<p>{amount(loans)}</p>
+                  </div>
+                  <div>
+                    Cash less cards and loans
+                    <p>{net === null ? "—" : format(net)}</p>
+                  </div>
+                  <a href="#accounts">
+                    Review accounts <ArrowRight size={15} />
+                  </a>
+                </section>
               )}
-            </section>
-            {overview && (
-              <section id="attention" tabIndex={-1}>
-                <h2>Needs attention</h2>
-                <span className="badge">Incomplete setup</span>
-                {[
-                  "Hotel profile",
-                  "Financial accounts",
-                  "Opening balances",
-                  "Import activity",
-                ].map((label, i) => {
-                  const complete =
-                    i === 0 ||
-                    (i === 2 &&
-                      active.length > 0 &&
-                      verified.length === active.length) ||
-                    (i === 1 && active.length > 0);
-                  return (
-                    <div className="task" key={label}>
-                      {complete ? <Check size={20} /> : <Circle size={18} />}
-                      <div>
-                        {label}
+              {pending.map((p) => (
+                <section key={p.id} className="coverage balance-summary">
+                  <div>
+                    <h2>Pending merchant deposit</h2>
+                    <p>
+                      {p.account} · Since {p.since}
+                    </p>
+                  </div>
+                  <strong>{format(BigInt(p.minor))}</strong>
+                  <p>Tracked separately. No revenue recorded.</p>
+                  <a href="#pending">
+                    Review deposit <ArrowRight size={15} />
+                  </a>
+                </section>
+              ))}
+              <div role="status">{notice}</div>
+              <div className={overview ? "panels" : ""}>
+                <section className="directory">
+                  <div className="line">
+                    <h2>
+                      {overview ? "Financial accounts" : "Account directory"}
+                    </h2>
+                    {overview ? (
+                      <a href="#accounts">
+                        View all <ArrowRight size={15} />
+                      </a>
+                    ) : (
+                      <button
+                        className="secondary"
+                        aria-pressed={archive}
+                        onClick={() => {
+                          showArchive(!archive);
+                          filter("");
+                          setKind("");
+                        }}
+                      >
+                        {archive ? "Show active" : "Archived"} (
+                        {archive ? active.length : rows.length - active.length})
+                      </button>
+                    )}
+                  </div>
+                  {!overview && (
+                    <div className="filters">
+                      <Input
+                        type="search"
+                        aria-label="Search accounts"
+                        value={search}
+                        placeholder="Search accounts"
+                        onChange={(e) => filter(e.target.value)}
+                      />
+                      <select
+                        aria-label="Filter by type"
+                        value={kind}
+                        onChange={(e) => setKind(e.target.value)}
+                      >
+                        <option value="">All types</option>
+                        {Object.keys(types).map((t) => (
+                          <option key={t}>{t}</option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  {archive && !overview && <h3>Archived accounts</h3>}
+                  {status ? (
+                    <div className="empty">
+                      {status}
+                      {status === "Accounts unavailable" && (
+                        <button onClick={load}>Retry</button>
+                      )}
+                    </div>
+                  ) : visible.length ? (
+                    visible.map((r) => {
+                      const Icon = types[r.kind];
+                      return (
+                        <button
+                          className="entry"
+                          key={r.id}
+                          onClick={() => setAccount(r)}
+                        >
+                          <span className="tile">
+                            <Icon size={20} />
+                          </span>
+                          <span className="grow">
+                            {r.name}
+                            <small>
+                              {[
+                                r.kind,
+                                r.institution,
+                                r.last4 && "•••• " + r.last4,
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </small>
+                            <small>
+                              {r.opening
+                                ? (r.balance_minor == null
+                                    ? "Opens "
+                                    : "Verified opening · ") + r.opening.as_of
+                                : "Opening balance needed"}
+                            </small>
+                            {r.bank_snapshot?.issue && (
+                              <small className="bank-warning">
+                                {r.bank_snapshot.issue} · Showing ledger
+                              </small>
+                            )}
+                            {r.bank_snapshot?.minor != null &&
+                              !r.bank_snapshot.issue && (
+                                <small>
+                                  CSV · {r.bank_snapshot.date} · row{" "}
+                                  {r.bank_snapshot.position}
+                                  {r.balance_minor != null &&
+                                    r.balance_minor !==
+                                      r.bank_snapshot.minor && (
+                                      <span className="bank-warning">
+                                        {" "}
+                                        · Ledger{" "}
+                                        {format(BigInt(r.balance_minor))} ·
+                                        Difference{" "}
+                                        {format(
+                                          BigInt(r.bank_snapshot.minor) -
+                                            BigInt(r.balance_minor),
+                                        )}
+                                      </span>
+                                    )}
+                                </small>
+                              )}
+                            {!overview && (
+                              <small>
+                                Latest processed: {r.bank_through || "None"} ·
+                                Last reconciliation: None
+                              </small>
+                            )}
+                          </span>
+                          {r.archived ? (
+                            <RotateCcw size={16} />
+                          ) : (
+                            <span className="amount">
+                              {displayed(r) == null
+                                ? "—"
+                                : format(BigInt(displayed(r)!))}
+                              <small>
+                                {owed(r.kind)
+                                  ? "Owed"
+                                  : r.bank_snapshot?.minor != null &&
+                                      !r.bank_snapshot.issue
+                                    ? "Bank balance"
+                                    : "Ledger balance"}
+                              </small>
+                            </span>
+                          )}
+                          <ChevronRight size={16} />
+                        </button>
+                      );
+                    })
+                  ) : (
+                    <div className="empty">
+                      {!active.length && !archive ? (
+                        <>
+                          <div className="cards">
+                            <CreditCard />
+                            <Landmark />
+                          </div>
+                          <h3>
+                            {rows.length
+                              ? "No active accounts"
+                              : "Add your first account"}
+                          </h3>
+                          <p>
+                            Track checking, savings, credit cards, loans and
+                            cash in one place.
+                          </p>
+                          {overview && addButton}
+                        </>
+                      ) : (
                         <p>
-                          {i === 0
-                            ? hotel.rooms + " rooms · " + hotel.currency
-                            : i === 1
-                              ? status ||
+                          {archive && !rows.some((r) => r.archived)
+                            ? "No archived accounts."
+                            : "No matching accounts."}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                  {overview && active.length > 0 && (
+                    <div className="pt-4">{addButton}</div>
+                  )}
+                </section>
+                {overview && (
+                  <section id="attention" tabIndex={-1}>
+                    <h2>Needs attention</h2>
+                    <a href="#pending">
+                      Review pending transactions <ArrowRight size={16} />
+                    </a>
+                    <span className="badge">Incomplete setup</span>
+                    {[
+                      "Hotel profile",
+                      "Financial accounts",
+                      "Opening balances",
+                      "Upload documents",
+                    ].map((label, i) => {
+                      const complete =
+                        i === 0 ||
+                        (i === 2 &&
+                          active.length > 0 &&
+                          verified.length === active.length) ||
+                        (i === 1 && active.length > 0);
+                      return (
+                        <div className="task" key={label}>
+                          {complete ? (
+                            <Check size={20} />
+                          ) : (
+                            <Circle size={18} />
+                          )}
+                          <div>
+                            {label}
+                            <p>
+                              {i === 0 ? (
+                                hotel.rooms + " rooms · " + hotel.currency
+                              ) : i === 1 ? (
+                                status ||
                                 (complete
                                   ? active.length + " active"
                                   : "Add an account to continue")
-                              : i === 2
-                                ? verified.length +
-                                  " of " +
-                                  active.length +
-                                  " verified by " +
-                                  cutoff
-                                : "Coming soon"}
-                        </p>
-                      </div>
+                              ) : i === 2 ? (
+                                verified.length +
+                                " of " +
+                                active.length +
+                                " verified by " +
+                                cutoff
+                              ) : (
+                                <a href="#transactions">Import history</a>
+                              )}
+                            </p>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </section>
+                )}
+              </div>
+              {overview && (
+                <section className="coverage">
+                  <h2>
+                    <Clock3 size={18} />
+                    Data coverage
+                  </h2>
+                  {[
+                    "Revenue through",
+                    "Bank activity through",
+                    "Reconciled through",
+                  ].map((label, i) => (
+                    <div key={label}>
+                      {label}
+                      <p>
+                        {i === 1 && bankThrough
+                          ? bankThrough + " · latest processed"
+                          : i === 2
+                            ? "No statements"
+                            : "No posted activity"}
+                      </p>
                     </div>
-                  );
-                })}
-              </section>
-            )}
-          </div>
-          {overview && (
-            <section className="coverage">
-              <h2>
-                <Clock3 size={18} />
-                Data coverage
-              </h2>
-              {[
-                "Revenue through",
-                "Bank activity through",
-                "Reconciled through",
-              ].map((label, i) => (
-                <div key={label}>
-                  {label}
-                  <p>{i === 2 ? "No statements" : "No imports"}</p>
-                </div>
-              ))}
-            </section>
+                  ))}
+                </section>
+              )}
+            </>
           )}
           <footer>
             <ShieldCheck size={16} />

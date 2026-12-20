@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 from babel.numbers import get_currency_precision
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
+from bank_balances import attach_balances
 from ledger import Entry, Ledger, Line, MAX_UNITS, Posting
 
 SCHEMA = """
@@ -67,7 +68,29 @@ def latest(db, hotel_id):
 def attach(db, hotel, accounts, through):
     openings = latest(db, hotel["id"])
     totals = Ledger.movement_in(db, hotel, through)["minor_units"]
+    expenses, dates = {}, {}
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='bank_action'").fetchone():
+        activity = db.execute("""SELECT b.account_id,json_extract(r.data,'$.posted') day
+            FROM bank_row r JOIN source_batch b ON b.id=r.batch
+            LEFT JOIN source_withdrawal w ON w.batch_id=b.id
+            WHERE w.batch_id IS NULL AND b.hotel_id=?""",(hotel["id"],))
+        for item in activity:
+            key=item["account_id"]
+            if item["day"]<=through.isoformat():
+                dates[key]=max(dates.get(key,""),item["day"])
+        posted = db.execute("""SELECT b.account_id,l.side,l.units FROM bank_action a
+            JOIN source_batch b ON a.batch=b.id
+            JOIN journal j ON j.hotel_id=b.hotel_id AND j.id=a.entry
+            JOIN journal_line l ON l.hotel_id=j.hotel_id AND l.entry_id=j.id
+            JOIN ledger_account c ON c.hotel_id=l.hotel_id AND c.code=l.code
+            WHERE c.class='expense' AND b.hotel_id=? AND j.effective_date BETWEEN ? AND ?""",
+            (hotel["id"],through.replace(day=1).isoformat(),through.isoformat()))
+        for item in posted:
+            key=item["account_id"]
+            expenses[key]=expenses.get(key,0)+item["units"]*(1 if item["side"]=="debit" else -1)
     for row in accounts:
+        row["bank_through"]=dates.get(row["id"])
+        row["expense_minor"]=str(expenses[row["id"]]) if row["id"] in expenses else None
         opening = openings.get(row["id"])
         row["opening"] = None
         row["balance_minor"] = None
@@ -75,12 +98,18 @@ def attach(db, hotel, accounts, through):
             row["opening"] = {k: opening[k] for k in ("amount","currency","source","notes","as_of")}
             if opening["as_of"] <= through.isoformat():
                 row["balance_minor"] = str(totals.get("financial:" + row["id"], 0))
+    attach_balances(db, hotel, accounts, through)
     return accounts
 
 
 def record(db, ledger, hotel, account, details, units, previous):
     hotel_id, account_id = hotel["id"], account["id"]
     code = "financial:" + account_id
+    if previous and db.execute("""SELECT 1 FROM journal_line l JOIN journal j
+            ON j.hotel_id=l.hotel_id AND j.id=l.entry_id
+            WHERE l.hotel_id=? AND l.code=? AND j.source NOT LIKE 'opening:%'
+            AND j.effective_date<? LIMIT 1""",(hotel_id,code,details["as_of"])).fetchone():
+        raise ValueError("Opening date cannot follow posted account activity.")
     liability = account["kind"] in ("Loan", "Credit card")
     ledger.register_in(db, hotel_id, code, "liability" if liability else "asset", account_id)
     ledger.register_in(db, hotel_id, "opening-equity", "equity")

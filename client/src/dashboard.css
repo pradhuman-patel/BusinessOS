@@ -583,3 +583,7 @@ dialog::backdrop {
     font-size: 13px;
   }
 }
+.workspace .bank-warning {
+  color: #894015;
+  font-weight: 600;
+}

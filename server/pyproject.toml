@@ -8,6 +8,10 @@ dependencies = [
     "pydantic>=2.10,<3",
     "pycountry>=24",
     "Babel>=2.16,<3",
+    "python-multipart>=0.0.20",
+    "pypdf>=6,<8",
+    "openpyxl>=3.1.5,<4",
+    "defusedxml>=0.7",
     "tzdata",
 ]
 
@@ -19,7 +23,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-py-modules = ["backend", "accounts", "ledger", "openings"]
+py-modules = ["backend", "accounts", "ledger", "openings", "imports", "banking", "bank_balances"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

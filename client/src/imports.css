@@ -1,0 +1,141 @@
+.imports form {
+  margin: 0;
+}
+.imports form > section {
+  max-width: 790px;
+}
+.imports .fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px;
+}
+.imports label {
+  min-width: 0;
+  margin: 22px 0 10px;
+}
+.imports input,
+.imports select {
+  margin-top: 8px;
+  padding: 0 12px;
+  font-weight: 400;
+  border: 1px solid #acbebb;
+  border-radius: 9px;
+  background: white;
+}
+.imports .picker {
+  display: grid;
+  justify-items: center;
+  padding: 28px 12px 18px;
+  gap: 6px;
+  background: #f4faf8;
+  border: 1px dashed #75a99d;
+  border-radius: 12px;
+  color: var(--color-primary);
+}
+.imports input[type="file"] {
+  padding: 10px;
+  max-width: 370px;
+  cursor: pointer;
+  height: auto;
+  font-size: 14px;
+}
+.imports input::file-selector-button {
+  color: var(--color-primary);
+  font-weight: 650;
+  margin-right: 12px;
+  cursor: pointer;
+}
+.imports .end {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 24px;
+}
+.imports .counts {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+  margin: 24px 0;
+}
+.imports .counts div {
+  background: #eff6f4;
+  border-radius: 12px;
+  padding: 14px;
+}
+.imports .counts b {
+  display: block;
+  font-size: 22px;
+}
+.imports .line {
+  flex-wrap: wrap;
+}
+.imports .line select {
+  max-width: 210px;
+}
+.imports .scroll {
+  overflow: auto;
+  max-height: 45vh;
+  margin: 16px 0;
+}
+.imports table {
+  width: 100%;
+  text-align: left;
+  font-size: 14px;
+}
+.imports td,
+.imports th {
+  padding: 12px;
+  min-width: 100px;
+  border-bottom: 1px solid var(--edge);
+  white-space: pre-wrap;
+  vertical-align: top;
+}
+.imports th {
+  position: sticky;
+  top: 0;
+  background: #edf4f3;
+}
+.imports .check {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  min-height: 44px;
+}
+.imports input[type="checkbox"] {
+  width: 21px;
+  height: 21px;
+  flex: none;
+  margin: 0;
+  accent-color: var(--color-primary);
+}
+.imports summary {
+  cursor: pointer;
+  line-height: 44px;
+  color: var(--color-primary);
+}
+.imports p {
+  margin-top: 10px;
+}
+.imports [role="alert"] {
+  background: #fff0ec;
+  padding: 16px;
+  border-radius: 10px;
+}
+@media (max-width: 700px) {
+  .imports .fields {
+    display: block;
+  }
+  .imports .counts {
+    grid-template-columns: 1fr 1fr;
+  }
+  .workspace header .actions .upload-link {
+    font-size: 0;
+    gap: 0;
+    width: 44px;
+    padding: 0;
+  }
+  .imports td {
+    padding: 9px;
+  }
+}

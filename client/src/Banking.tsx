@@ -1,0 +1,821 @@
+import { useEffect, useRef, useState } from "react";
+import { Input } from "./components/ui/input";
+import { money } from "./Opening";
+import "./banking.css";
+
+type Row = {
+  position: number;
+  batch: string;
+  account_name: string;
+  account_id: string;
+  source: string;
+  filename: string;
+  currency: string;
+  posted: string;
+  occurred: string;
+  description: string;
+  amount: string;
+  balance: string;
+  status: string;
+  issue: string;
+  kind: string;
+  reference: string;
+  suggestion: string;
+  category: string;
+  decision: string;
+};
+type Result = {
+  historical: number;
+  rows: Row[];
+  currency: string;
+  running: { checked: number; differences: number[] } | null;
+};
+const titles = {
+  posted: "Posting date",
+  description: "Description",
+  amount: "Signed amount",
+  occurred: "Transaction date",
+  balance: "Running balance",
+  kind: "Type",
+  category: "Category",
+  reference: "Check / reference",
+  identifier: "Unique transaction ID",
+};
+type Mapping = Record<keyof typeof titles, string> & {
+  invert: boolean;
+  day_first: boolean;
+};
+export type BankAccount = {
+  bank_through?: string | null;
+  id: string;
+  name: string;
+  kind: string;
+  opening?: { as_of: string } | null;
+  pending_deposits?: { id: string; minor: string; since: string }[];
+};
+
+async function api<T>(route: string, body?: unknown): Promise<T> {
+  const res = await fetch(
+    "/api/banking" + route,
+    body
+      ? {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }
+      : { cache: "no-store" },
+  );
+  const result = await res.json();
+  if (!res.ok)
+    throw Error(
+      typeof result.detail === "string"
+        ? result.detail
+        : "Check your column mapping.",
+    );
+  return result;
+}
+function useTask() {
+  const [error, report] = useState("");
+  const [busy, wait] = useState(false);
+  async function run(fn: () => Promise<void>) {
+    if (busy) return;
+    report("");
+    wait(true);
+    try {
+      await fn();
+    } catch (e) {
+      report(e instanceof Error ? e.message : "Unable to reach local storage.");
+    } finally {
+      wait(false);
+    }
+  }
+  return { run, error, busy };
+}
+
+export function Process({
+  batch,
+  headers,
+  done,
+}: {
+  batch: string;
+  headers: string[];
+  done: () => void;
+}) {
+  const [mapping, set] = useState<Mapping>();
+  const [saved, remember] = useState(false);
+  const [result, preview] = useState<Result>();
+  const { busy, error, run } = useTask();
+  function load() {
+    void run(async () => {
+      const options = await api<{ mapping: Mapping; saved: boolean }>(
+        "/" + batch,
+      );
+      set(options.mapping);
+      remember(options.saved);
+    });
+  }
+  return (
+    <div className="bank">
+      {!mapping ? (
+        <button disabled={busy} onClick={load}>
+          Process transactions
+        </button>
+      ) : (
+        <>
+          <h3>{saved ? "Saved column mapping" : "Confirm column mapping"}</h3>
+          <p>
+            Check the dates and signs before processing. Only map a transaction
+            ID if the bank guarantees it is unique.
+          </p>
+          <fieldset disabled={busy} onChange={() => preview(undefined)}>
+            <div className="mapping">
+              {Object.entries(titles).map(([k, label]) => {
+                const key = k as keyof typeof titles;
+                return (
+                  <label key={key}>
+                    {label}
+                    <select
+                      value={mapping[key]}
+                      onChange={(e) =>
+                        set({ ...mapping, [key]: e.target.value })
+                      }
+                    >
+                      <option value="">
+                        {["posted", "description", "amount"].includes(key)
+                          ? "Choose column"
+                          : "Not mapped"}
+                      </option>
+                      {headers.map((h) => (
+                        <option key={h}>{h}</option>
+                      ))}
+                    </select>
+                  </label>
+                );
+              })}
+            </div>
+            <div className="mapping">
+              <label>
+                Date format
+                <select
+                  value={mapping.day_first ? "day" : "month"}
+                  onChange={(e) =>
+                    set({ ...mapping, day_first: e.target.value === "day" })
+                  }
+                >
+                  <option value="month">
+                    Month first (MM/DD/YYYY or MM-DD-YYYY) or ISO
+                  </option>
+                  <option value="day">
+                    Day first (DD/MM/YYYY or DD-MM-YYYY) or ISO
+                  </option>
+                </select>
+              </label>
+              <label>
+                Positive amounts
+                <select
+                  value={mapping.invert ? "out" : "in"}
+                  onChange={(e) =>
+                    set({ ...mapping, invert: e.target.value === "out" })
+                  }
+                >
+                  <option value="in">Deposits or card credits</option>
+                  <option value="out">Withdrawals or card charges</option>
+                </select>
+              </label>
+            </div>
+          </fieldset>
+          {!result ? (
+            <button
+              disabled={busy}
+              onClick={() =>
+                run(async () =>
+                  preview(await api<Result>("/" + batch + "/preview", mapping)),
+                )
+              }
+            >
+              Preview transactions
+            </button>
+          ) : (
+            <>
+              <p>
+                {result.rows.length} source rows · {result.currency}.{" "}
+                {result.running
+                  ? result.running.differences.length
+                    ? "Running balance differences at rows " +
+                      result.running.differences.slice(0, 10).join(", ")
+                    : result.running.checked + " adjacent balances agree."
+                  : "Running balance check unavailable."}{" "}
+                This check does not reconcile a statement.
+              </p>
+              {result.historical > 0 && (
+                <p>
+                  {result.historical} rows predate the opening balance. They
+                  will be available for reference only.
+                </p>
+              )}
+              <Rows rows={result.rows} currency={result.currency} />
+              <p>
+                Processing saves this mapping and queues transactions for
+                review. No balance changes until individual approval.
+              </p>
+              <button
+                disabled={
+                  busy || result.rows.some((r) => r.status === "Invalid")
+                }
+                onClick={() =>
+                  run(async () => {
+                    await api("/" + batch + "/process", mapping);
+                    done();
+                  })
+                }
+              >
+                Save to activity
+              </button>
+            </>
+          )}
+        </>
+      )}
+      {error && <p role="alert">{error}</p>}
+    </div>
+  );
+}
+
+function Rows({
+  rows,
+  currency,
+  select,
+}: {
+  rows: Row[];
+  currency?: string;
+  select?: (r: Row) => void;
+}) {
+  const [term, search] = useState("");
+  const [status, filter] = useState(
+    rows.some((r) => r.status === "Invalid") ? "Invalid" : "",
+  );
+  const [account, pick] = useState("");
+  const [flow, direction] = useState("");
+  const [page, turn] = useState(0);
+  const filtered = rows.filter(
+    (r) =>
+      (!account || r.account_id === account) &&
+      (!status || r.status === status) &&
+      (!flow || (r.amount && (BigInt(r.amount) > 0 ? "in" : "out") === flow)) &&
+      [
+        r.description,
+        r.posted,
+        r.suggestion,
+        r.reference,
+        r.filename,
+        r.category,
+      ]
+        .join(" ")
+        .toLowerCase()
+        .includes(term.toLowerCase()),
+  );
+  const start = Math.min(
+    page * 25,
+    Math.max(0, Math.floor((filtered.length - 1) / 25) * 25),
+  );
+  const options = new Map(rows.map((r) => [r.account_id, r.account_name]));
+  const fmt = money(currency || rows[0]?.currency || "USD");
+  return (
+    <>
+      <div className="bank-filters" onChange={() => turn(0)}>
+        <Input
+          type="search"
+          aria-label="Search activity"
+          placeholder="Search description, date or check"
+          value={term}
+          onChange={(e) => search(e.target.value)}
+        />
+        {select && (
+          <select
+            aria-label="Activity account"
+            value={account}
+            onChange={(e) => pick(e.target.value)}
+          >
+            <option value="">All accounts</option>
+            {Array.from(options).map(([id, name]) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
+          </select>
+        )}
+        <select
+          aria-label="Flow"
+          value={flow}
+          onChange={(e) => direction(e.target.value)}
+        >
+          <option value="">All flows</option>
+          <option value="in">Deposits / credits</option>
+          <option value="out">Withdrawals / charges</option>
+        </select>
+        <select
+          aria-label="Activity status"
+          value={status}
+          onChange={(e) => filter(e.target.value)}
+        >
+          <option value="">All statuses</option>
+          {Array.from(new Set([...rows.map((r) => r.status), status]))
+            .filter(Boolean)
+            .map((s) => (
+              <option key={s} value={s}>
+                {s} ({rows.filter((r) => r.status === s).length})
+              </option>
+            ))}
+        </select>
+      </div>
+      {!filtered.length && <p>No transactions match those filters.</p>}
+      <div className="line">
+        <p>
+          {filtered.length ? start + 1 : 0}–
+          {Math.min(start + 25, filtered.length)} of {filtered.length} rows
+        </p>
+        {filtered.length > 25 && (
+          <div className="actions">
+            <button
+              className="secondary"
+              disabled={!start}
+              onClick={() => turn(start / 25 - 1)}
+            >
+              Previous
+            </button>
+            <button
+              className="secondary"
+              disabled={start + 25 >= filtered.length}
+              onClick={() => turn(start / 25 + 1)}
+            >
+              Next
+            </button>
+          </div>
+        )}
+      </div>
+      {filtered.slice(start, start + 25).map((r) => {
+        const body = r.issue ? (
+          <span role="alert">
+            Row {r.position} · {r.issue}
+          </span>
+        ) : (
+          <>
+            <span>
+              {r.posted}
+              <small>{r.account_name || "Row " + r.position}</small>
+            </span>
+            <span>
+              {r.description}
+              <small>
+                {r.decision || r.suggestion}
+                {r.kind && " · " + r.kind}
+                {r.reference ? " · #" + r.reference : ""}
+              </small>
+            </span>
+            <span>{r.status}</span>
+            <span className="signed">
+              {fmt(BigInt(r.amount))}
+              <small>
+                {r.source === "Credit card"
+                  ? BigInt(r.amount) > 0
+                    ? "Credit"
+                    : "Charge"
+                  : BigInt(r.amount) > 0
+                    ? "Money in"
+                    : "Money out"}
+              </small>
+            </span>
+          </>
+        );
+        const key = r.batch + ":" + r.position;
+        return select ? (
+          <button key={key} className="activity-row" onClick={() => select(r)}>
+            {body}
+          </button>
+        ) : (
+          <div key={key} className="activity-row">
+            {body}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+function expectedMatches(
+  account: BankAccount,
+  deposit: { minor: string; since: string },
+  rows: Row[],
+) {
+  return rows.filter(
+    (r) =>
+      r.account_id === account.id &&
+      r.source === "Bank" &&
+      r.amount === deposit.minor &&
+      r.posted >= deposit.since &&
+      ["Pending", "Possible duplicate"].includes(r.status),
+  );
+}
+
+function Waiting({
+  accounts,
+  rows,
+  currency,
+  select,
+}: {
+  accounts: BankAccount[];
+  rows: Row[];
+  currency: string;
+  select: (r: Row) => void;
+}) {
+  const fmt = money(currency);
+  return (
+    <>
+      {accounts.flatMap(
+        (account) =>
+          account.pending_deposits?.map((deposit) => {
+            const matches = expectedMatches(account, deposit, rows);
+            return (
+              <div key={deposit.id} className="waiting">
+                <div className="line">
+                  <div>
+                    <span className="badge">
+                      {matches.length
+                        ? "Possible match"
+                        : "Awaiting bank credit"}
+                    </span>
+                    <h3>Merchant deposit</h3>
+                  </div>
+                  <strong>{fmt(BigInt(deposit.minor))}</strong>
+                </div>
+                <dl>
+                  <div>
+                    <dt>Expected in</dt>
+                    <dd>{account.name}</dd>
+                  </div>
+                  <div>
+                    <dt>Pending since</dt>
+                    <dd>{deposit.since}</dd>
+                  </div>
+                  <div>
+                    <dt>Latest processed activity</dt>
+                    <dd>{account.bank_through || "No bank activity"}</dd>
+                  </div>
+                </dl>
+                {matches.length ? (
+                  <>
+                    <p>
+                      These credits have the same account and amount. Confirm
+                      the settlement details before linking a credit.
+                    </p>
+                    {matches.map((m) => (
+                      <button
+                        key={m.batch + ":" + m.position}
+                        className="entry"
+                        onClick={() => select(m)}
+                      >
+                        <span className="grow">
+                          {m.description}
+                          <small>
+                            {m.posted} · {fmt(BigInt(m.amount))}
+                          </small>
+                        </span>
+                        Review match
+                      </button>
+                    ))}
+                  </>
+                ) : (
+                  <p>
+                    No matching credit in the processed activity yet. BusinessOS
+                    will check again when you process new transactions.
+                  </p>
+                )}
+                <p>
+                  The pending item adds nothing to cash or revenue. A posted
+                  bank credit may already be included in the bank balance.
+                </p>
+              </div>
+            );
+          }) ?? [],
+      )}
+    </>
+  );
+}
+
+export function Activity({
+  accounts,
+  pending,
+  currency,
+  reload,
+  accountStatus,
+}: {
+  accounts: BankAccount[];
+  pending: boolean;
+  currency: string;
+  reload: () => Promise<void>;
+  accountStatus: string;
+}) {
+  const [rows, set] = useState<Row[]>([]);
+  const [row, select] = useState<Row>();
+  const [loaded, ready] = useState(false);
+  const { busy, error, run } = useTask();
+  async function load() {
+    set(
+      (await api<Row[]>("")).sort((a, b) => b.posted.localeCompare(a.posted)),
+    );
+    ready(true);
+  }
+  function refresh() {
+    void run(async () => {
+      await Promise.all([load(), reload()]);
+    });
+  }
+  useEffect(() => {
+    void run(load);
+  }, []);
+  const queue = rows.filter(
+    (r) => r.status === "Pending" || r.status === "Possible duplicate",
+  );
+  const visible = pending ? queue : rows;
+  const related =
+    row?.status === "Possible duplicate"
+      ? rows.filter(
+          (other) =>
+            other !== row &&
+            other.account_id === row.account_id &&
+            other.posted === row.posted &&
+            other.amount === row.amount &&
+            other.description.toLowerCase().replace(/\s+/g, " ") ===
+              row.description.toLowerCase().replace(/\s+/g, " "),
+        )
+      : [];
+  return (
+    <section className="bank">
+      <div className="line">
+        <h2>{pending ? "Review center" : "Bank & card activity"}</h2>
+        <button className="secondary" disabled={busy} onClick={refresh}>
+          Refresh
+        </button>
+      </div>
+      {error ? (
+        <p role="alert">{error}</p>
+      ) : !loaded || busy || accountStatus ? (
+        <p role="status">{accountStatus || "Loading activity…"}</p>
+      ) : (
+        <>
+          {pending && (
+            <>
+              <Waiting
+                accounts={accounts}
+                rows={rows}
+                currency={currency}
+                select={select}
+              />
+              <h3 className="mt-6">
+                Imported items to review ({queue.length})
+              </h3>
+              <p>
+                Unposted items and possible duplicates appear here. Historical
+                activity stays in{" "}
+                <a className="history-link" href="#activity">
+                  Activity
+                </a>
+                .
+              </p>
+            </>
+          )}
+          {!visible.length ? (
+            <p>
+              {pending
+                ? "No imported transactions need review."
+                : "Open a bank or card file in Import history and choose Process transactions."}
+            </p>
+          ) : (
+            <>
+              {!pending && (
+                <p>Select a row to review its source and accounting effect.</p>
+              )}
+              <Rows rows={visible} select={select} />
+            </>
+          )}
+          {row && (
+            <Review
+              row={row}
+              related={related}
+              account={accounts.find((a) => a.id === row.account_id)}
+              close={() => select(undefined)}
+              done={() => {
+                select(undefined);
+                refresh();
+              }}
+            />
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+function Review({
+  related,
+  row: r,
+  account,
+  close,
+  done,
+}: {
+  row: Row;
+  related: Row[];
+  account?: BankAccount;
+  close: () => void;
+  done: () => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    ref.current?.showModal();
+  }, []);
+  const fmt = money(r.currency);
+  const [category, pick] = useState("");
+  const [match, link] = useState("");
+  const candidates =
+    account?.pending_deposits?.filter(
+      (p) => p.minor === r.amount && p.since <= r.posted,
+    ) ?? [];
+  const [distinct, mark] = useState(false);
+  const { busy, error, run } = useTask();
+  const posted = r.status === "Posted";
+  const deposit = BigInt(r.amount) > 0n;
+  const decision = posted ? "Reverse" : deposit ? "Deposit clearing" : category;
+  const blocked = !account
+    ? "Account is archived or unavailable."
+    : posted
+      ? ""
+      : ["Duplicate", "Reversed"].includes(r.status)
+        ? "This row is excluded from posting."
+        : !account.opening
+          ? "Verify the account opening balance first."
+          : r.posted < account.opening.as_of
+            ? "Historical activity before your opening date. Excluded from posting."
+            : ["Payment or transfer", "Card credit"].includes(r.suggestion)
+              ? "Payment, transfer and credit matching is pending."
+              : "";
+  return (
+    <dialog
+      ref={ref}
+      aria-label="Review activity"
+      onCancel={(e) => {
+        e.preventDefault();
+        if (!busy) close();
+      }}
+    >
+      <div className="line">
+        <h2>Review activity</h2>
+        <button disabled={busy} className="secondary" onClick={close}>
+          Close
+        </button>
+      </div>
+      <h3 className="mt-4">
+        {fmt(BigInt(r.amount))} · {r.account_name}
+      </h3>
+      <p>{r.description}</p>
+      <dl>
+        {Object.entries({
+          "Posting date": r.posted,
+          "Transaction date": r.occurred,
+          Source: r.filename + " · row " + r.position,
+          Type: r.kind,
+          Reference: r.reference,
+          "Source category": r.category,
+          Suggestion: r.suggestion,
+          "Statement balance": r.balance && fmt(BigInt(r.balance)),
+          Status: r.status,
+          "Approved as": r.decision,
+        }).map(([k, v]) =>
+          v ? (
+            <div key={k}>
+              <dt>{k}</dt>
+              <dd>{v}</dd>
+            </div>
+          ) : null,
+        )}
+      </dl>
+      {related.length > 0 && (
+        <div className="comparison">
+          <h3>Possible duplicate</h3>
+          <p>
+            Same account, posting date, description and amount. Compare the
+            details before deciding.
+          </p>
+          {related.map((other) => (
+            <div key={other.batch + ":" + other.position}>
+              <b>{other.description}</b>
+              <p>
+                {other.posted} · {fmt(BigInt(other.amount))} · {other.status}
+              </p>
+              <p>
+                {other.kind} {other.reference}{" "}
+                {other.occurred && " · Transaction date " + other.occurred}{" "}
+                {other.balance && " · Balance " + fmt(BigInt(other.balance))}
+              </p>
+              <p>
+                {other.filename} · row {other.position}
+              </p>
+            </div>
+          ))}
+        </div>
+      )}
+      {blocked ? (
+        <p>{blocked}</p>
+      ) : (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void run(async () => {
+              await api("/" + r.batch + "/row/" + r.position, {
+                decision,
+                distinct,
+                pending_id: match || undefined,
+              });
+              done();
+            });
+          }}
+        >
+          {posted ? (
+            <p>
+              Reverse this posting with an offsetting entry. The original stays
+              in history.
+            </p>
+          ) : (
+            <>
+              {r.status === "Possible duplicate" && (
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    required
+                    checked={distinct}
+                    onChange={(e) => mark(e.target.checked)}
+                  />
+                  I verified this is a separate transaction.
+                </label>
+              )}
+              {deposit && candidates.length > 0 && (
+                <label>
+                  Possible merchant deposit
+                  <select value={match} onChange={(e) => link(e.target.value)}>
+                    <option value="">Leave pending deposit separate</option>
+                    {candidates.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        Confirm match · {fmt(BigInt(p.minor))} · {p.since}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {deposit ? (
+                <p>
+                  Increase bank cash and record an unallocated deposit. Revenue
+                  stays unchanged.
+                </p>
+              ) : (
+                <>
+                  <label>
+                    Expense category
+                    <select
+                      required
+                      value={category}
+                      onChange={(e) => pick(e.target.value)}
+                    >
+                      <option value="">Choose category</option>
+                      {[
+                        "Supplies",
+                        "Utilities",
+                        "Maintenance",
+                        "Fees",
+                        "Other expense",
+                      ].map((c) => (
+                        <option key={c}>{c}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <p>
+                    Record an expense and{" "}
+                    {r.source === "Bank"
+                      ? "reduce bank cash"
+                      : "increase the card amount owed"}
+                    .
+                  </p>
+                </>
+              )}
+              <label className="check">
+                <input type="checkbox" required />I verified this{" "}
+                {deposit ? "deposit" : "expense"} is separate from the opening
+                balance and is not a transfer, loan or card payment.
+              </label>
+            </>
+          )}
+          {error && <p role="alert">{error}</p>}
+          <button disabled={busy || !decision}>
+            {posted ? "Confirm reversal" : "Approve and post"}
+          </button>
+        </form>
+      )}
+    </dialog>
+  );
+}

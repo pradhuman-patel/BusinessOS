@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
-import { spawn } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { once } from "node:events";
@@ -131,6 +131,102 @@ try {
   await page.screenshot({ path: folder + "/summary.png" });
   await entry("Operating");
   await page.screenshot({ path: folder + "/form.png" });
+  await click("Close");
+  await click("Upload");
+  const chooseDocument = async () => {
+    await page.setInputFiles("input[type=file]", {
+      name: "test.csv",
+      mimeType: "text/csv",
+      buffer: Buffer.from(
+        "Date,Description,Amount,Balance\n2026-01-01,Sample,20.00,1270.50",
+      ),
+    });
+    await page.selectOption("select[name=source]", "Bank");
+    await page.selectOption("select[name=account_id]", { label: "Operating" });
+    await page.fill("input[name=source_date]", "2026-01-01");
+    await click("Preview document");
+    await page.getByText("Review document", { exact: true }).waitFor();
+  };
+  await page.setInputFiles("input[type=file]", {
+    name: "uneven.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from("Date,Value\nMon,20\nTue,30,extra"),
+  });
+  await page.selectOption("select[name=source]", "Other");
+  await page.fill("input[name=source_date]", "2026-01-01");
+  await click("Preview document");
+  await page.getByText("Expected 2 columns, found 3").waitFor();
+  assert.equal(await page.locator("tbody tr").count(), 1);
+  assert(await page.getByText("Approve import").isDisabled());
+  await click("Preview again");
+  await page.getByText("Preview refreshed.", { exact: false }).waitFor();
+  await click("Change file or source");
+  await chooseDocument();
+  await page.screenshot({ path: folder + "/preview.png" });
+  await page.setViewportSize({ width: 360, height: 800 });
+  await fits();
+  await click("Approve import");
+  await page.locator(".entry").filter({ hasText: "test.csv" }).waitFor();
+  await fits();
+  await page.reload();
+  await entry("test.csv");
+  await page.getByText("Sample", { exact: true }).waitFor();
+  execFileSync("../server/.venv/bin/python", [
+    "-c",
+    `
+import sqlite3,sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute("""INSERT INTO merchant_pending(id,hotel_id,account_id,version,units,currency,expected_since,source)
+        SELECT 'synthetic',hotel_id,id,version,2000,'USD','2026-01-01','Test' FROM account_revision
+        WHERE name='Operating' ORDER BY version DESC LIMIT 1""")
+`,
+    folder + "/test.db",
+  ]);
+  await click("Process transactions");
+  await click("Preview transactions");
+  await page.getByText("Money in", { exact: true }).waitFor();
+  await fits();
+  await click("Save to activity");
+  await page.locator(".activity-row").waitFor();
+  await click("Dashboard");
+  await page.locator(".metrics").getByText("$1,270.50").waitFor();
+  await page.getByText(/Ledger .*Difference/).waitFor();
+  await fits();
+  await page.getByText("Review deposit").click();
+  await page.getByText("Possible match", { exact: true }).waitFor();
+  await fits();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.screenshot({ path: folder + "/pending.png" });
+  await page.locator(".waiting .entry").click();
+  await page.selectOption("dialog select", "synthetic");
+  await page.check("dialog input[type=checkbox]");
+  await click("Approve and post");
+  await page.getByText("No imported transactions need review.").waitFor();
+  assert.equal(await page.locator(".waiting").count(), 0);
+  await click("Activity");
+  await page.getByText("Posted", { exact: true }).waitFor();
+  await click("Dashboard");
+  await page.locator(".metrics").getByText("$1,270.50").waitFor();
+  await click("Transactions");
+  await click("Activity");
+  await page.locator(".activity-row").click();
+  await click("Confirm reversal");
+  await page.getByText("Reversed", { exact: true }).waitFor();
+  console.log("Bank activity checks passed");
+  await click("Upload");
+  await chooseDocument();
+  assert(await page.getByText("Approve import").isDisabled());
+  await click("Transactions");
+  await page.getByText("Awaiting bank credit").waitFor();
+  await click("Import history");
+  await entry("test.csv");
+  await click("Withdraw import");
+  await page.getByLabel("Reason for withdrawal").fill("Synthetic check");
+  await click("Confirm withdrawal");
+  await page.getByText("Import withdrawn.", { exact: false }).waitFor();
+  await click("Dashboard");
+  await page.getByText("$1,049.25").waitFor();
+  console.log("Import browser checks passed");
   console.log("Account browser checks passed");
   console.log("Profile browser checks passed");
 } finally {

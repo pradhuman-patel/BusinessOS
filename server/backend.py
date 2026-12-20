@@ -1,3 +1,4 @@
+from imports import import_routes
 from ledger import Ledger
 from accounts import directory
 import os
@@ -75,6 +76,9 @@ def create_app(path: Path):
                     if db.execute("""SELECT 1 FROM opening_revision WHERE currency!=? OR as_of<? LIMIT 1""",
                                   (profile.currency, profile.start_date.isoformat())).fetchone():
                         raise HTTPException(409, "Profile change conflicts with verified openings.")
+                if db.execute("SELECT 1 FROM sqlite_master WHERE name='bank_run'").fetchone():
+                    if db.execute("SELECT 1 FROM bank_run WHERE currency!=? LIMIT 1",(profile.currency,)).fetchone():
+                        raise HTTPException(409,"Currency is locked by processed transactions.")
                 db.execute("""INSERT INTO hotel
                     VALUES (1,:id,:name,:location,:timezone,:currency,:start_date,:rooms)
                     ON CONFLICT(slot) DO UPDATE SET name=excluded.name, location=excluded.location,
@@ -93,6 +97,8 @@ def create_app(path: Path):
         return profile_store(profile)
 
     api.include_router(directory(path, profile_store))
+    for router in import_routes(path, profile_store):
+        api.include_router(router)
 
     dist = Path(__file__).resolve().parents[1] / "client" / "dist"
     if dist.is_dir():
