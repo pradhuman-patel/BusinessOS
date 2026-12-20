@@ -209,3 +209,58 @@ def test_bad_running_balance_and_missing(client):
     assert "issue" in client.get("/api/accounts").json()[0]["bank_snapshot"]
     process(client, batch(client,uid,b"Date,Description,Amount\n03/15/2024,Test,2"))
     assert "issue" in client.get("/api/accounts").json()[0]["bank_snapshot"]
+
+
+@pytest.mark.parametrize("choice", ["duplicate", "separate"])
+def test_review_historical_pair_without_posting(client, choice):
+    uid = account(client,"Credit card")
+    sale = b"02/26/2024,02/27/2024,Example,Travel,Sale,-10.01,\n"
+    url = batch(client,uid,CARD.splitlines(keepends=True)[0]+sale+sale,True)
+    process(client,url)
+    endpoint = url+"/row/3/duplicate"
+    review = dict(original_batch=url.split("/")[-1],original_position=2,revision=0,choice=choice)
+    before = client.get("/api/accounts").json()
+    assert client.post(endpoint,json=review|dict(original_position=3)).status_code==409
+    client.post(endpoint,json=review).raise_for_status()
+    assert client.post(endpoint,json=review).status_code==409
+    rows = client.get("/api/banking").json()
+    assert [r["status"] for r in rows] == ["Before opening",
+        "Duplicate" if choice=="duplicate" else "Before opening"]
+    assert rows[1]["resolution"]==choice
+    assert client.get("/api/accounts").json()==before
+    client.post(endpoint,json=review|dict(choice="reopen",revision=1)).raise_for_status()
+    assert client.get("/api/banking").json()[1]["status"]=="Possible duplicate"
+
+
+def test_cannot_post_excluded_charge(client):
+    uid=account(client)
+    url=batch(client,uid,BANK+BANK.splitlines(keepends=True)[-1])
+    process(client,url)
+    client.post(url+"/row/4/duplicate",json=dict(original_batch=url.split("/")[-1],
+                original_position=3,revision=0,choice="duplicate")).raise_for_status()
+    assert client.post(url+"/row/4",json=dict(decision="Fees",distinct=True)).status_code==409
+
+
+def test_full_review_history(client):
+    uid = account(client, "Credit card")
+    sale = CARD.splitlines(keepends=True)[1]
+    url = batch(client, uid, CARD.splitlines(keepends=True)[0]+sale+sale, True)
+    process(client, url)
+    endpoint = url + "/row/3/duplicate"
+    history = "/api/banking/history"
+    decision = dict(original_batch=url.split("/")[-1], original_position=2, revision=0, choice="duplicate")
+    client.post(endpoint, json=decision).raise_for_status()
+    first = client.get(history).json()[0]
+    assert first["undo"] == "reopen" and first["amount"] == "-1001"
+    client.post(endpoint, json=decision | dict(revision=1, choice="reopen")).raise_for_status()
+    client.post(endpoint, json=decision | dict(revision=2, choice="separate")).raise_for_status()
+    events = client.get(history).json()
+    assert [r["choice"] for r in events[:3]] == ["separate","reopen","duplicate"]
+    assert [r.get("undo") for r in events[:3]] == ["reopen",None,None]
+    client.post(url+"/row/3",json=dict(decision="Supplies")).raise_for_status()
+    assert [r["undo"] for r in client.get(history).json() if "undo" in r] == ["reverse"]
+    client.post(url+"/row/3",json=dict(decision="Reverse")).raise_for_status()
+    client.post(url.replace("banking","imports")+"/withdraw", json=dict(reason="wrong batch")).raise_for_status()
+    events = client.get(history).json()
+    assert len(events)==8 and not any("undo" in e for e in events)
+    assert any(e.get("reason")=="wrong batch" for e in events)

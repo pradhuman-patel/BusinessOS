@@ -113,3 +113,16 @@
   border-top: 1px solid var(--edge);
   padding-top: 12px;
 }
+.duplicate-options {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.workspace .duplicate-options button[aria-pressed="false"] {
+  background: white;
+  color: var(--color-primary);
+  border: 1px solid #85a9a3;
+}
+.workspace .duplicate-options button[aria-pressed="true"]::before {
+  content: "✓";
+}

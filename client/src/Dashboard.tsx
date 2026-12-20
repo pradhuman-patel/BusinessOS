@@ -2,7 +2,7 @@ import { Imports } from "./Imports";
 function currentPage() {
   if (location.hash === "#accounts") return "Accounts";
   if (
-    ["#transactions", "#upload", "#pending", "#activity"].includes(
+    ["#transactions", "#upload", "#pending", "#activity", "#reviews"].includes(
       location.hash,
     )
   )
@@ -561,6 +561,7 @@ export function Dashboard({
         <main>
           {page === "Transactions" ? (
             <Imports
+              timezone={hotel.timezone}
               key={route}
               route={route}
               currency={hotel.currency}

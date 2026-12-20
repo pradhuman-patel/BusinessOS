@@ -226,6 +226,64 @@ with sqlite3.connect(sys.argv[1]) as db:
   await page.getByText("Import withdrawn.", { exact: false }).waitFor();
   await click("Dashboard");
   await page.getByText("$1,049.25").waitFor();
+  await click("Upload");
+  const line = "2025-08-03,Example merchant,-20.00";
+  await page.setInputFiles("input[type=file]", {
+    name: "pair.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(["Date,Description,Amount", line, line].join("\n")),
+  });
+  await page.selectOption("select[name=source]", "Bank");
+  await page.selectOption("select[name=account_id]", { label: "Operating" });
+  await page.fill("input[name=source_date]", "2025-08-03");
+  await click("Preview document");
+  await page.check(".imports input[type=checkbox]");
+  await click("Approve import");
+  await entry("pair.csv");
+  await click("Process transactions");
+  await click("Preview transactions");
+  await click("Save to activity");
+  await page.locator(".activity-row").first().waitFor();
+  await click("Pending review");
+  await page.getByRole("heading", { name: "Pending review" }).waitFor();
+  await page.locator(".activity-row").click();
+  await click("Mark as duplicate");
+  await click("Confirm decision");
+  await page.getByText(/Second row marked/).waitFor();
+  await click("Activity");
+  await page
+    .locator(".activity-row")
+    .filter({ hasText: "Marked duplicate" })
+    .click();
+  await click("Reopen decision");
+  await click("Confirm decision");
+  await page.getByText(/Decision reopened/).waitFor();
+  await click("Pending review");
+  await page.getByRole("heading", { name: "Pending review" }).waitFor();
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.locator(".activity-row").click();
+  await fits();
+  await click("Two separate valid transactions");
+  await click("Confirm decision");
+  await page.getByText(/Both transactions confirmed/).waitFor();
+  await page.reload();
+  await page.getByText("No imported transactions need review.").waitFor();
+  await click("Review history");
+  await page.getByRole("heading", { name: "Review history" }).waitFor();
+  await page.getByLabel("Search decisions").fill("Example merchant");
+  await page.getByText("Confirmed separate", { exact: true }).waitFor();
+  await fits();
+  assert.equal(await page.locator(".audit article").count(), 3);
+  await click("Undo decision");
+  await click("Cancel");
+  await click("Undo decision");
+  await click("Confirm undo");
+  await page.getByText("Decision reopened. Check Pending review.").waitFor();
+  await page.getByText("Superseded").first().waitFor();
+  await click("Pending review");
+  await page.locator(".activity-row").waitFor();
+  console.log("History checks passed");
+  console.log("Duplicate review checks passed");
   console.log("Import browser checks passed");
   console.log("Account browser checks passed");
   console.log("Profile browser checks passed");

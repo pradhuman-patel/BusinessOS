@@ -1,0 +1,102 @@
+"""Read the original review records, even after a withdrawal or reversal."""
+import json
+
+
+def history(db, hotel, active):
+    batches = {}
+    events = []
+    for row in db.execute("""
+        SELECT b.id, b.filename, b.account_name, b.source, b.actor, b.approved_at,
+               b.source_date, b.counts, w.recorded_at AS withdrawn, w.reason,
+               w.actor AS withdrawn_by, m.processed_at, m.actor AS processed_by
+        FROM source_batch b LEFT JOIN source_withdrawal w ON w.batch_id=b.id
+        LEFT JOIN bank_run m ON m.batch=b.id WHERE b.hotel_id=? ORDER BY b.rowid
+    """, (hotel,)):
+        batch = row["id"]
+        common = dict(batch=batch, filename=row["filename"], account=row["account_name"],
+                      description=row["source"], posted=row["source_date"])
+        batches[batch] = common
+        counts = json.loads(row["counts"])
+        events.append(dict(common, kind="Import", title="Import approved",
+                           at=row["approved_at"], actor=row["actor"], counts=counts,
+                           state="Withdrawn" if row["withdrawn"] else "Saved"))
+        if not row["withdrawn"]:
+            events[-1]["undo"] = "withdraw"
+        if row["processed_at"]:
+            events.append(dict(common, kind="Import", title="Transactions processed",
+                               at=row["processed_at"], actor=row["processed_by"],
+                               state="Withdrawn" if row["withdrawn"] else "Processed"))
+        if row["withdrawn"]:
+            events.append(dict(common, kind="Import", title="Import withdrawn",
+                               at=row["withdrawn"], actor=row["withdrawn_by"],
+                               reason=row["reason"], state="Withdrawn"))
+
+    current = {(r["batch"], r["position"]): r for r in active}
+    for row in db.execute("""
+        SELECT d.*, r.data, m.currency, orig.filename AS original_file,
+               o.data AS original_data
+        FROM duplicate_review d JOIN bank_row r USING(batch,position)
+        JOIN bank_run m USING(batch) JOIN source_batch b ON b.id=d.batch
+        JOIN source_batch orig ON orig.id=d.original_batch AND orig.hotel_id=b.hotel_id
+        JOIN bank_row o ON o.batch=d.original_batch AND o.position=d.original_position
+        WHERE b.hotel_id=? ORDER BY d.rowid
+    """, (hotel,)):
+        item = transaction(row, batches)
+        original = json.loads(row["original_data"])
+        item.update(kind="Duplicate review", actor=row["actor"], revision=row["revision"],
+                    original_batch=row["original_batch"], original_position=row["original_position"],
+                    original_file=row["original_file"], original_description=original["description"],
+                    original_occurred=original["occurred"], choice=row["choice"])
+        item["title"] = {"duplicate":"Marked duplicate", "separate":"Confirmed separate",
+                         "reopen":"Decision reopened"}[row["choice"]]
+        live = current.get((row["batch"], row["position"]))
+        if not live:
+            item["state"] = "Source withdrawn"
+        elif live["status"] in ("Posted", "Reversed"):
+            item["state"] = live["status"]
+        elif live.get("revision") != row["revision"]:
+            item["state"] = "Superseded"
+        elif row["choice"] == "reopen":
+            item["state"] = "Reopened"
+        elif live.get("resolution") == row["choice"]:
+            item.update(state="Current", undo="reopen")
+        else:
+            item["state"] = "Match changed"
+        events.append(item)
+
+    for row in db.execute("""
+        SELECT a.*, r.data, m.currency, j.actor, l.pending_id
+        FROM bank_action a JOIN bank_row r USING(batch,position)
+        JOIN bank_run m USING(batch) JOIN source_batch b ON b.id=a.batch
+        JOIN journal j ON j.id=a.entry AND j.hotel_id=b.hotel_id
+        LEFT JOIN merchant_link l ON l.batch=a.batch AND l.position=a.position
+        WHERE b.hotel_id=? ORDER BY a.rowid
+    """, (hotel,)):
+        item = transaction(row, batches)
+        reversal = row["decision"] == "Reverse"
+        linked = bool(row["pending_id"])
+        live = current.get((row["batch"], row["position"]))
+        item.update(kind="Posting", actor=row["actor"], entry=row["entry"], linked=linked)
+        if reversal:
+            item.update(title="Posting reversed", state="Reversed")
+        else:
+            item["title"] = "Merchant deposit matched" if linked else row["decision"] + " approved"
+            if live and live["status"] == "Posted":
+                item.update(state="Posted", undo="reverse")
+            else:
+                item["state"] = "Reversed"
+        events.append(item)
+    posted_batches = {e["batch"] for e in events if e.get("undo") == "reverse"}
+    for event in events:
+        if event["batch"] in posted_batches and event.get("undo") == "withdraw":
+            event.pop("undo")
+            event["state"] = "Reverse postings first"
+    # SQLite stores second precision. Reverse insertion order for timestamp ties.
+    return sorted(reversed(events), key=lambda event: event["at"], reverse=True)
+
+
+def transaction(row, batches):
+    data = json.loads(row["data"])
+    return dict(batches[row["batch"]], position=row["position"], posted=data["posted"],
+                occurred=data["occurred"], description=data["description"],
+                currency=row["currency"], amount=data["amount"], at=row["recorded_at"])

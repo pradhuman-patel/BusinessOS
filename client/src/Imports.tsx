@@ -1,3 +1,4 @@
+import { ReviewHistory } from "./ReviewHistory";
 import { Activity, Process, type BankAccount } from "./Banking";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, ChevronRight, FileText, Upload, Files } from "lucide-react";
@@ -142,6 +143,7 @@ function Items({ data }: { data: Preview }) {
 }
 
 export function Imports({
+  timezone,
   route,
   currency,
   reload,
@@ -152,12 +154,14 @@ export function Imports({
 }: {
   receipt: { current: string };
   accounts: BankAccount[];
+  timezone: string;
   route: string;
   currency: string;
   reload: () => Promise<void>;
   accountStatus: string;
   upload: boolean;
 }) {
+  const reviews = route === "#reviews";
   const pending = route === "#pending";
   const activity = pending || route === "#activity";
   const [history, list] = useState<Summary[]>([]);
@@ -210,7 +214,7 @@ export function Imports({
     });
   }
   useEffect(() => {
-    if (!upload && !activity) void refresh();
+    if (!upload && !activity && !reviews) void refresh();
   }, []);
   function view(data?: Preview) {
     show(data);
@@ -257,24 +261,28 @@ export function Imports({
       <div className="line heading">
         <div>
           <h1>
-            {detail
-              ? preview
-                ? "Review document"
-                : "Import details"
-              : upload
-                ? "Upload document"
-                : activity
-                  ? pending
-                    ? "Pending review"
-                    : "Transactions"
-                  : "Import history"}
+            {reviews
+              ? "Review history"
+              : detail
+                ? preview
+                  ? "Review document"
+                  : "Import details"
+                : upload
+                  ? "Upload document"
+                  : activity
+                    ? pending
+                      ? "Pending review"
+                      : "Transactions"
+                    : "Import history"}
           </h1>
           <p>
-            {pending
-              ? "Check expected deposits and review imported activity before posting."
-              : activity
-                ? "All processed bank and card transactions, including historical records."
-                : "Documents stay on this device. Saving a file won’t post transactions or change balances."}
+            {reviews
+              ? "Check decisions and undo eligible changes. Times use your hotel’s time zone."
+              : pending
+                ? "Check expected deposits and review imported activity before posting."
+                : activity
+                  ? "All processed bank and card transactions, including historical records."
+                  : "Documents stay on this device. Saving a file won’t post transactions or change balances."}
           </p>
         </div>
         {upload ? (
@@ -301,23 +309,32 @@ export function Imports({
       </div>
       {!upload && !detail && (
         <div className="import-tabs">
-          {["Pending review", "Activity", "Import history"].map(
-            (label, index) => {
-              const target = ["#pending", "#activity", "#transactions"][index];
-              return (
-                <button
-                  key={target}
-                  className={route === target ? "" : "secondary"}
-                  aria-pressed={route === target}
-                  onClick={() => (location.hash = target)}
-                >
-                  {label}
-                </button>
-              );
-            },
-          )}
+          {[
+            "Pending review",
+            "Activity",
+            "Review history",
+            "Import history",
+          ].map((label, index) => {
+            const target = [
+              "#pending",
+              "#activity",
+              "#reviews",
+              "#transactions",
+            ][index];
+            return (
+              <button
+                key={target}
+                className={route === target ? "" : "secondary"}
+                aria-pressed={route === target}
+                onClick={() => (location.hash = target)}
+              >
+                {label}
+              </button>
+            );
+          })}
         </div>
       )}
+      {reviews && <ReviewHistory reload={reload} timezone={timezone} />}
       {activity && (
         <Activity
           accounts={accounts}
@@ -581,7 +598,7 @@ export function Imports({
             ))}
         </section>
       )}
-      {!upload && !detail && !activity && (
+      {!upload && !detail && !activity && !reviews && (
         <section>
           <div className="line">
             <h2>Document batches</h2>

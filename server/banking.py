@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict
 
 import bank_balances
+import review_history
 from ledger import Ledger, Line, Entry, Posting, MAX_UNITS
 from openings import latest, today
 
@@ -22,6 +23,15 @@ CREATE TABLE IF NOT EXISTS bank_row(
  batch TEXT NOT NULL REFERENCES bank_run(batch), position INTEGER NOT NULL,
  data TEXT NOT NULL, PRIMARY KEY(batch,position),
  FOREIGN KEY(batch,position) REFERENCES source_item(batch_id,position)
+);
+CREATE TABLE IF NOT EXISTS duplicate_review(
+ batch TEXT NOT NULL, position INTEGER NOT NULL, revision INTEGER NOT NULL,
+ original_batch TEXT NOT NULL, original_position INTEGER NOT NULL,
+ choice TEXT NOT NULL CHECK(choice IN ('duplicate','separate','reopen')),
+ actor TEXT NOT NULL DEFAULT 'local-owner', recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ PRIMARY KEY(batch,position,revision),
+ FOREIGN KEY(batch,position) REFERENCES bank_row(batch,position),
+ FOREIGN KEY(original_batch,original_position) REFERENCES bank_row(batch,position)
 );
 CREATE TABLE IF NOT EXISTS bank_action(
  batch TEXT NOT NULL, position INTEGER NOT NULL, decision TEXT NOT NULL,
@@ -192,6 +202,14 @@ def overlaps(rows, prior):
         seen.setdefault(key,[]).append(ident)
 
 
+class DuplicateReview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    original_batch: str
+    original_position: int
+    revision: int
+    choice: Literal["duplicate","separate","reopen"]
+
+
 def existing(db, hotel, account=None):
     rows = db.execute("""SELECT r.data,r.batch,b.filename,b.account_id,b.account_name,b.source,
         run.currency,a.decision,v.entry AS reversed
@@ -208,6 +226,25 @@ def existing(db, hotel, account=None):
         if meta["decision"]:
             data["status"]="Reversed" if meta.pop("reversed") else "Posted"
         results.append(meta | data)
+    reviews = {(d["batch"], d["position"]): d for d in db.execute("""
+        SELECT d.* FROM duplicate_review d JOIN source_batch b ON b.id=d.batch
+        WHERE b.hotel_id=? AND d.revision=(SELECT max(revision) FROM duplicate_review
+          WHERE batch=d.batch AND position=d.position)""", (hotel,))}
+    originals = {}
+    for row in results:
+        key = (row["account_id"], facts(row))
+        if row["status"] == "Possible duplicate" and key in originals:
+            target = originals[key]
+            row["original_batch"], row["original_position"] = target
+            review = reviews.get((row["batch"], row["position"]))
+            row["revision"] = review["revision"] if review else 0
+            if review and target == (review["original_batch"], review["original_position"]):
+                if review["choice"] != "reopen":
+                    row["resolution"] = review["choice"]
+                    row["reviewed_at"] = review["recorded_at"]
+                    row["status"] = "Duplicate" if review["choice"] == "duplicate" else "Pending"
+        if row["status"] not in ("Duplicate", "Reversed", "Possible duplicate"):
+            originals.setdefault(key, (row["batch"], row["position"]))
     return results
 
 
@@ -240,6 +277,30 @@ def banking(database, path):
                     if opening and r["posted"]<opening["as_of"] and r["status"]=="Pending":
                         r["status"]="Before opening"
             return rows
+
+    @router.post("/{batch}/row/{position}/duplicate")
+    def resolve(batch: str, position: int, review: DuplicateReview):
+        with database(True) as (db, hotel):
+            source, _ = context(db, hotel, batch)
+            rows = existing(db, hotel, source["account_id"])
+            row = next((r for r in rows if r["batch"] == batch and r["position"] == position), None)
+            if not row or (row.get("original_batch"), row.get("original_position")) != (
+                    review.original_batch, review.original_position):
+                raise HTTPException(409, "This pair is no longer available. Refresh activity.")
+            if review.revision != row["revision"]:
+                raise HTTPException(409, "This decision changed. Refresh activity.")
+            if bool(row.get("resolution")) != (review.choice == "reopen"):
+                raise HTTPException(409, "Reopen the existing decision before changing it.")
+            db.execute("""INSERT INTO duplicate_review
+                (batch, position, revision, original_batch, original_position, choice)
+                VALUES (?, ?, ?, ?, ?, ?)""", (batch, position, review.revision + 1,
+                review.original_batch, review.original_position, review.choice))
+            return {"choice": review.choice}
+
+    @router.get("/history")
+    def decisions():
+        with database() as (db, hotel):
+            return review_history.history(db, hotel, existing(db, hotel))
 
     @router.get("/{batch}")
     def mapping(batch:str):
@@ -298,6 +359,13 @@ def post_review(db, ledger, hotel, batch, position, request):
     if not result:
         raise HTTPException(404,"No processed transaction.")
     row=json.loads(result["data"])
+    if row["status"] == "Possible duplicate":
+        resolved = next(r for r in existing(db, hotel, source["account_id"])
+                        if r["batch"] == batch and r["position"] == position)
+        if resolved.get("resolution") == "duplicate":
+            raise HTTPException(409, "This row was marked as a duplicate.")
+        if resolved.get("resolution") == "separate":
+            row["status"] = "Pending"
     actions=dict(db.execute("SELECT decision,entry FROM bank_action WHERE batch=? AND position=?",
                             (batch,position)))
     decision=request.decision

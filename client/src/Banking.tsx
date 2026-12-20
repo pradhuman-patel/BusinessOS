@@ -4,6 +4,11 @@ import { money } from "./Opening";
 import "./banking.css";
 
 type Row = {
+  original_batch?: string;
+  original_position?: number;
+  revision?: number;
+  resolution?: "duplicate" | "separate";
+  reviewed_at?: string;
   position: number;
   batch: string;
   account_name: string;
@@ -366,7 +371,11 @@ function Rows({
             <span>
               {r.description}
               <small>
-                {r.decision || r.suggestion}
+                {r.resolution === "separate"
+                  ? "Confirmed separate"
+                  : r.resolution === "duplicate"
+                    ? "Marked duplicate"
+                    : r.decision || r.suggestion}
                 {r.kind && " · " + r.kind}
                 {r.reference ? " · #" + r.reference : ""}
               </small>
@@ -536,18 +545,14 @@ export function Activity({
     (r) => r.status === "Pending" || r.status === "Possible duplicate",
   );
   const visible = pending ? queue : rows;
-  const related =
-    row?.status === "Possible duplicate"
-      ? rows.filter(
-          (other) =>
-            other !== row &&
-            other.account_id === row.account_id &&
-            other.posted === row.posted &&
-            other.amount === row.amount &&
-            other.description.toLowerCase().replace(/\s+/g, " ") ===
-              row.description.toLowerCase().replace(/\s+/g, " "),
-        )
-      : [];
+  const [notice, tell] = useState("");
+  const related = row?.original_batch
+    ? rows.filter(
+        (other) =>
+          other.batch === row.original_batch &&
+          other.position === row.original_position,
+      )
+    : [];
   return (
     <section className="bank">
       <div className="line">
@@ -562,6 +567,7 @@ export function Activity({
         <p role="status">{accountStatus || "Loading activity…"}</p>
       ) : (
         <>
+          {notice && <p role="status">{notice}</p>}
           {pending && (
             <>
               <Waiting
@@ -603,7 +609,8 @@ export function Activity({
               related={related}
               account={accounts.find((a) => a.id === row.account_id)}
               close={() => select(undefined)}
-              done={() => {
+              done={(message) => {
+                tell(message || "");
                 select(undefined);
                 refresh();
               }}
@@ -625,7 +632,7 @@ function Review({
   related: Row[];
   account?: BankAccount;
   close: () => void;
-  done: () => void;
+  done: (message?: string) => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -640,6 +647,30 @@ function Review({
     ) ?? [];
   const [distinct, mark] = useState(false);
   const { busy, error, run } = useTask();
+  const [choice, choose] = useState<"duplicate" | "separate" | "reopen">();
+  const pair = related[0];
+  const resolving = pair && !r.resolution && account;
+  function resolve() {
+    if (!choice || !pair) return;
+    void run(async () => {
+      await api("/" + r.batch + "/row/" + r.position + "/duplicate", {
+        choice,
+        revision: r.revision,
+        original_batch: pair.batch,
+        original_position: pair.position,
+      });
+      done(
+        r.description +
+          " · " +
+          (choice === "duplicate"
+            ? "Second row marked as duplicate."
+            : choice === "separate"
+              ? "Both transactions confirmed as separate."
+              : "Decision reopened in Pending review.") +
+          " No posting was made.",
+      );
+    });
+  }
   const posted = r.status === "Posted";
   const deposit = BigInt(r.amount) > 0n;
   const decision = posted ? "Reverse" : deposit ? "Deposit clearing" : category;
@@ -675,6 +706,94 @@ function Review({
         {fmt(BigInt(r.amount))} · {r.account_name}
       </h3>
       <p>{r.description}</p>
+      {pair && account && (
+        <div className="comparison">
+          <h3>
+            {r.resolution === "duplicate"
+              ? "Marked duplicate"
+              : r.resolution === "separate"
+                ? "Confirmed separate"
+                : "Are these two separate charges?"}
+          </h3>
+          {[pair, r].map((item) => (
+            <div key={item.batch + item.position}>
+              <b>
+                Row {item.position} · {item.description} ·{" "}
+                {fmt(BigInt(item.amount))}
+              </b>
+              <p>
+                {item.occurred && "Transaction " + item.occurred + " · "}Posted{" "}
+                {item.posted}
+              </p>
+              <p>
+                {[
+                  item.kind,
+                  item.category,
+                  item.reference,
+                  item.balance && "Balance " + fmt(BigInt(item.balance)),
+                  item.filename,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </p>
+            </div>
+          ))}
+          {r.resolution ? (
+            <>
+              <p>Reviewed {r.reviewed_at} UTC</p>
+              <button
+                className="secondary"
+                disabled={busy}
+                onClick={() => choose("reopen")}
+              >
+                Reopen decision
+              </button>
+            </>
+          ) : (
+            <>
+              <p>
+                Both source rows stay in history. This decision does not post an
+                expense or change any balance.
+              </p>
+              <div className="duplicate-options">
+                <button
+                  disabled={busy}
+                  aria-pressed={choice === "duplicate"}
+                  onClick={() => choose("duplicate")}
+                >
+                  Mark as duplicate
+                </button>
+                <button
+                  disabled={busy}
+                  aria-pressed={choice === "separate"}
+                  onClick={() => choose("separate")}
+                >
+                  Two separate valid transactions
+                </button>
+              </div>
+            </>
+          )}
+          {choice && (
+            <>
+              <p>
+                {choice === "duplicate"
+                  ? "Keep row " +
+                    pair.position +
+                    " and exclude row " +
+                    r.position +
+                    " from posting."
+                  : choice === "separate"
+                    ? "Keep both rows as valid transactions."
+                    : "Send this pair back to Pending review."}
+              </p>
+              <button disabled={busy} onClick={resolve}>
+                {busy ? "Saving…" : "Confirm decision"}
+              </button>
+            </>
+          )}
+          {error && <p role="alert">{error}</p>}
+        </div>
+      )}
       <dl>
         {Object.entries({
           "Posting date": r.posted,
@@ -696,32 +815,7 @@ function Review({
           ) : null,
         )}
       </dl>
-      {related.length > 0 && (
-        <div className="comparison">
-          <h3>Possible duplicate</h3>
-          <p>
-            Same account, posting date, description and amount. Compare the
-            details before deciding.
-          </p>
-          {related.map((other) => (
-            <div key={other.batch + ":" + other.position}>
-              <b>{other.description}</b>
-              <p>
-                {other.posted} · {fmt(BigInt(other.amount))} · {other.status}
-              </p>
-              <p>
-                {other.kind} {other.reference}{" "}
-                {other.occurred && " · Transaction date " + other.occurred}{" "}
-                {other.balance && " · Balance " + fmt(BigInt(other.balance))}
-              </p>
-              <p>
-                {other.filename} · row {other.position}
-              </p>
-            </div>
-          ))}
-        </div>
-      )}
-      {blocked ? (
+      {resolving ? null : blocked ? (
         <p>{blocked}</p>
       ) : (
         <form

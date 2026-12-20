@@ -139,3 +139,40 @@
     padding: 9px;
   }
 }
+.audit article {
+  border-top: 1px solid var(--edge);
+  padding: 16px 0;
+}
+.audit article h3 {
+  font-size: 16px;
+}
+.audit article strong {
+  font-weight: 550;
+}
+.audit .line {
+  flex-wrap: wrap;
+}
+.audit details {
+  max-width: 100%;
+}
+.audit summary {
+  font-weight: 600;
+}
+.audit .bank-filters {
+  grid-template-columns: 2fr 1fr;
+}
+.audit .bank-filters input,
+.audit .bank-filters select {
+  margin: 0;
+}
+.audit article p {
+  margin: 5px 0;
+}
+.audit dialog .actions {
+  flex-wrap: wrap;
+}
+@media (max-width: 620px) {
+  .audit .bank-filters {
+    grid-template-columns: 1fr;
+  }
+}
