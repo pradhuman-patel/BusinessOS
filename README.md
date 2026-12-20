@@ -25,7 +25,9 @@ Process both exports and verify each opening balance. In **Transactions → Pend
 
 BusinessOS checks for opposite amounts in the same currency on different accounts within seven calendar days. Bank transfers need transfer wording on either side. Card payments need payment wording on the card credit. Resolve duplicate and loan questions first. Missing or ambiguous matches require review.
 
-The two ledger postings use their original dates and a transfers-in-transit account. Neither creates income or expense. A card payment reduces the outstanding card balance. To correct a match, open **Review history → Transfer**, choose the decision and confirm **Undo match**. Both original postings and their reversals remain auditable.
+In **Testing** only, Pending review shows **Historical review** when both sides predate their respective opening balances. **Confirm historical match** links the records without posting. Undo the link in Review history. Neither action changes balances or financial totals. Pairs that cross the opening boundary are excluded.
+
+For current activity, the two ledger postings use their original dates and a transfers-in-transit account. Neither creates income or expense. A card payment reduces the outstanding card balance. To correct a match, open **Review history → Transfer**, choose the decision and confirm **Undo match**. Both original postings and their reversals remain auditable.
 
 ## SynXis daily statistics
 

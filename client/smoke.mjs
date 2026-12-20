@@ -510,12 +510,12 @@ with sqlite3.connect(sys.argv[1]) as db:
   await submit();
   await page.locator(".entry").getByText("$100.00").waitFor();
   for (const [name, source, account, activity] of [
-    ["out.csv", "Bank", "Operating", "2026-01-02,Card payment,-25.00"],
+    ["out.csv", "Bank", "Operating", "2026-01-02,Card payment,-25.00\n2025-12-20,Prior autopay,-35.00"],
     [
       "in.csv",
       "Credit card",
       "Hotel card",
-      "2026-01-03,Payment received,25.00",
+      "2026-01-03,Payment received,25.00\n2025-12-21,Prior payment,35.00",
     ],
   ]) {
     await click("Upload");
@@ -558,7 +558,17 @@ with sqlite3.connect(sys.argv[1]) as db:
     .locator(".activity-row")
     .filter({ hasText: "Payment received" })
     .waitFor();
-  console.log("Payment matching and undo passed");
+  await page.locator(".activity-row").filter({ hasText: "Prior autopay" }).click();
+  await page.locator("dialog .comparison .entry").click();
+  await page.getByText(/Opening balances and financial totals/).waitFor();
+  await click("Confirm historical match");
+  await page.getByText(/Both sides are saved/).waitFor();
+  await click("Review history");
+  await page.locator(".audit .activity-row").filter({ hasText: "Prior autopay" }).first().click();
+  await click("Undo match");
+  await click("Confirm undo");
+  await page.getByText(/Historical match undone/).waitFor();
+  console.log("Current and historical payment matching and undo passed");
   console.log("Monthly and yearly dashboard checks passed");
   console.log("SynXis daily report checks passed");
   console.log("Duplicate review checks passed");

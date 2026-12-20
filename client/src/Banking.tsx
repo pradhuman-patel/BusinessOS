@@ -33,6 +33,7 @@ type Row = {
   decision: string;
   partner?: string;
   match_kind?: string;
+  historical?: boolean;
 };
 type Result = {
   historical: number;
@@ -601,7 +602,7 @@ function DepositDetails({
 }
 
 function needsReview(r: Row) {
-  return r.status === "Pending" || r.status === "Possible duplicate";
+  return ["Pending", "Possible duplicate", "Historical review"].includes(r.status);
 }
 export async function pendingTransactions() {
   return (await api<Row[]>(""))
@@ -799,7 +800,7 @@ function Review({
   const [lookupFailed, setLookupFailed] = useState(false);
   const path = "/" + r.batch + "/row/" + r.position;
   useEffect(() => {
-    if (r.status !== "Pending" || !account?.opening || r.loan_review) return;
+    if (!["Pending", "Historical review"].includes(r.status) || !account?.opening || r.loan_review) return;
     let active = true;
     api<Row[]>(path + "/matches")
       .then((rows) => {
@@ -998,8 +999,9 @@ function Review({
         <div className="comparison">
           <h3>Possible matches</h3>
           <p>
-            Choose the other side of this payment. Check the accounts and both
-            posting dates.
+            {partners[0].historical
+              ? "Testing only. Both transactions predate their opening balances. Matching only links the records."
+              : "Choose the other side of this payment. Check the accounts and both posting dates."}
           </p>
           {partners.map((other) => (
             <button
@@ -1030,8 +1032,9 @@ function Review({
                 {BigInt(r.amount) < 0n ? r.account_name : selected.account_name}{" "}
                 →{" "}
                 {BigInt(r.amount) < 0n ? selected.account_name : r.account_name}
-                . Both balances will update on their posting dates. No income or
-                expense will be recorded.
+                {selected.historical
+                  ? ". Opening balances and financial totals will stay unchanged."
+                  : ". Both balances will update on their posting dates. No income or expense will be recorded."}
               </p>
               <div className="actions">
                 <button
@@ -1048,6 +1051,7 @@ function Review({
                       await api(path + "/match", {
                         batch: selected.batch,
                         position: selected.position,
+                        historical: selected.historical,
                       });
                       done(
                         selected.match_kind +
@@ -1056,7 +1060,7 @@ function Review({
                     })
                   }
                 >
-                  Confirm match
+                  {selected.historical ? "Confirm historical match" : "Confirm match"}
                 </button>
               </div>
             </>

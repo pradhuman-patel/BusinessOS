@@ -75,3 +75,61 @@ def test_purchase_then_payment_counts_one_expense(client):
     assert accounts[bank]["expense_minor"] is None
     assert accounts[card]["balance_minor"] == "12345"
     assert accounts[bank]["balance_minor"] == "9845"
+
+
+@pytest.mark.parametrize("card", [False, True])
+def test_historical_link_never_posts(client, card):
+    a, b = account(client), account(client, "Credit card" if card else "Savings")
+    left = imported(client, a, "02/28/2024,Transfer out,-25")
+    right = imported(client, b, "02/29/2024,Payment received,25", card)
+    def snapshot():
+        hotel = client.get("/api/setup").json()["profile"]["id"]
+        return (client.get("/api/accounts").json(),
+                client.app.state.ledger.movement(hotel, date(2024, 4, 1))["minor_units"])
+    before = snapshot()
+    assert all(r["status"] == "Historical review" for r in client.get("/api/banking").json())
+    assert client.get(left+"/matches").json()[0]["historical"]
+    partner = dict(batch=right.split("/")[3], position=2)
+    assert client.post(left+"/match", json=partner).status_code == 409
+    partner["historical"] = True
+    result = client.post(left+"/match", json=partner)
+    result.raise_for_status()
+    assert client.post(left+"/match", json=partner).status_code == 409
+    assert all(r["status"] == "Historical match" for r in client.get("/api/banking").json())
+    assert snapshot() == before
+    undo = "/api/banking/transfers/"+result.json()["id"]+"/undo"
+    client.post(undo).raise_for_status()
+    assert client.post(undo).status_code == 409
+    assert snapshot() == before
+    events = [e for e in client.get("/api/banking/history").json() if e["kind"] == "Transfer"]
+    assert len(events) == 2 and all(e["historical"] and not e["entry"] for e in events)
+    assert len(client.get(right+"/matches").json()) == 1
+
+
+def test_production_rejects_historical_matches(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from backend import create_app
+    from test_backend import sample
+    from test_imports import upload
+    from test_openings import OPEN
+    from uuid import uuid4
+
+    for module in ("openings", "transfers", "banking"):
+        monkeypatch.setattr(module + ".today", lambda _: date(2027, 3, 1))
+    c = TestClient(create_app(tmp_path/"official.db", production=True))
+    c.put("/api/profile", json=sample | dict(start_date="2027-01-01")).raise_for_status()
+    ids = []
+    for amount in (-25, 25):
+        key = str(uuid4())
+        c.put("/api/accounts/"+key, json=dict(kind="Checking", name=key,
+              opening=OPEN | dict(as_of="2027-02-01"))).raise_for_status()
+        fields = dict(account_id=key, source="Bank", source_date="2027-01-10")
+        raw = f"Date,Description,Amount\n01/10/2027,Transfer,{amount}".encode()
+        token = upload(c, raw, **fields).json()["token"]
+        uid = upload(c, raw, token=token, reviewed=True, **fields).json()["id"]
+        process(c, "/api/banking/"+uid)
+        ids.append(uid)
+    left = "/api/banking/"+ids[0]+"/row/2"
+    assert all(r["status"] == "Before opening" for r in c.get("/api/banking").json())
+    assert c.get(left+"/matches").json() == []
+    assert c.post(left+"/match", json=dict(batch=ids[1], position=2, historical=True)).status_code == 409

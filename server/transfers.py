@@ -1,4 +1,5 @@
 """Owner-confirmed movements between two imported accounts."""
+from collections import defaultdict
 from datetime import date
 from uuid import uuid4
 import json
@@ -28,23 +29,43 @@ CREATE TABLE IF NOT EXISTS transfer_undo(
 );
 CREATE VIEW IF NOT EXISTS active_transfer AS
  SELECT p.* FROM transfer_pair p LEFT JOIN transfer_undo u ON u.pair=p.id WHERE u.pair IS NULL;
+CREATE TABLE IF NOT EXISTS historical_pair(
+ id TEXT PRIMARY KEY, hotel TEXT NOT NULL REFERENCES hotel(id), kind TEXT NOT NULL,
+ outgoing TEXT NOT NULL, debit_row INTEGER NOT NULL,
+ incoming TEXT NOT NULL, credit_row INTEGER NOT NULL,
+ recorded_at TEXT DEFAULT CURRENT_TIMESTAMP NOT NULL,
+ FOREIGN KEY(outgoing,debit_row) REFERENCES bank_row(batch,position),
+ FOREIGN KEY(incoming,credit_row) REFERENCES bank_row(batch,position)
+);
+CREATE TABLE IF NOT EXISTS historical_undo(
+ pair TEXT PRIMARY KEY REFERENCES historical_pair(id),
+ recorded_at TEXT DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+CREATE VIEW IF NOT EXISTS all_transfer_pairs AS
+ SELECT *, 0 historical FROM transfer_pair UNION ALL
+ SELECT id,hotel,kind,outgoing,debit_row,incoming,credit_row,NULL,NULL,recorded_at,1 FROM historical_pair;
+CREATE VIEW IF NOT EXISTS all_transfer_undos AS
+ SELECT * FROM transfer_undo UNION ALL SELECT pair,NULL,NULL,recorded_at FROM historical_undo;
+CREATE VIEW IF NOT EXISTS current_matches AS
+ SELECT p.* FROM all_transfer_pairs p LEFT JOIN all_transfer_undos u ON u.pair=p.id WHERE u.pair IS NULL;
 """
 
 
 class Partner(BaseModel):
     batch: str
     position: int
+    historical: bool = False
 
 
 def attach(db, hotel, rows):
     lookup = {(r["batch"], r["position"]): r for r in rows}
     for pair in db.execute("""SELECT p.*, a.account_name payer, b.account_name recipient
-        FROM active_transfer p JOIN source_batch a ON a.id=p.outgoing
+        FROM current_matches p JOIN source_batch a ON a.id=p.outgoing
         JOIN source_batch b ON b.id=p.incoming WHERE p.hotel=?""", (hotel,)):
         for batch, pos, other in (("outgoing", "debit_row", "recipient"), ("incoming", "credit_row", "payer")):
             row = lookup.get((pair[batch], pair[pos]))
             if row:
-                row.update(status="Matched", decision=pair["kind"], partner=pair[other])
+                row.update(status="Historical match" if pair["historical"] else "Matched", decision=pair["kind"], partner=pair[other])
 
 
 def kind(a, b):
@@ -65,7 +86,7 @@ def kind(a, b):
     return None
 
 
-def candidates(db, profile, rows, key):
+def pool_for(db, profile, rows, historical):
     openings = latest(db, profile["id"])
     cutoff = today(profile).isoformat()
     accounts = {r["id"]: r["kind"] for r in db.execute("""SELECT * FROM account_revision a
@@ -77,21 +98,45 @@ def candidates(db, profile, rows, key):
         kinds = ("Checking", "Savings") if r["source"] == "Bank" else ("Credit card",)
         return (r["status"] == "Pending" and not r.get("loan_review")
                 and accounts.get(account) in kinds and r["currency"] == profile["currency"]
-                and account in openings and openings[account]["as_of"] <= r["posted"] <= cutoff)
+                and account in openings and r["posted"] <= cutoff
+                and (r["posted"] < openings[account]["as_of"]) == historical)
 
-    pool = {(r["batch"], r["position"]): r for r in rows if eligible(r)}
+    return {(r["batch"], r["position"]): r for r in rows if eligible(r)}
+
+
+def flag_historical(db, profile, rows):
+    pool = pool_for(db, profile, rows, True)
+    credits = defaultdict(list)
+    for row in pool.values():
+        if int(row["amount"]) > 0:
+            credits[int(row["amount"])].append(row)
+    for debit in pool.values():
+        for credit in credits.get(-int(debit["amount"]), ()):
+            if kind(debit, credit):
+                debit["status"] = credit["status"] = "Historical review"
+
+
+def candidates(db, profile, rows, key, *, testing=False):
+    pool = pool_for(db, profile, rows, False)
+    historical = testing and key not in pool
+    if historical:
+        pool = pool_for(db, profile, rows, True)
     selected = pool.get(key)
     if not selected:
         return None, []
-    return selected, [dict(r, match_kind=k) for r in pool.values() if (k := kind(selected, r))]
+    return selected, [dict(r, match_kind=k, historical=historical) for r in pool.values() if (k := kind(selected, r))]
 
 
 def post(db, ledger, profile, selected, options, partner):
     other = next((r for r in options if (r["batch"], r["position"]) == (partner.batch, partner.position)), None)
-    if not other:
+    if not other or other["historical"] != partner.historical:
         raise HTTPException(409, "Match unavailable. Refresh and check both transactions.")
     a, b = (selected, other) if int(selected["amount"]) < 0 else (other, selected)
     uid, hotel, label = str(uuid4()), profile["id"], other["match_kind"]
+    if partner.historical:
+        db.execute("""INSERT INTO historical_pair(id,hotel,kind,outgoing,debit_row,incoming,credit_row)
+            VALUES (?,?,?,?,?,?,?)""", (uid,hotel,label,a["batch"],a["position"],b["batch"],b["position"]))
+        return {"id":uid}
     units = int(b["amount"])
     clearing = "transfers-in-transit"
     ledger.register_in(db, hotel, clearing, "asset")
@@ -107,7 +152,11 @@ def post(db, ledger, profile, selected, options, partner):
     return {"id":uid}
 
 
-def undo(db, ledger, hotel, uid):
+def undo(db, ledger, hotel, uid, *, testing=False):
+    if testing and db.execute("""SELECT 1 FROM current_matches
+            WHERE hotel=? AND id=? AND historical=1""", (hotel,uid)).fetchone():
+        db.execute("INSERT INTO historical_undo(pair) VALUES (?)", (uid,))
+        return {"id":uid}
     pair = db.execute("SELECT * FROM active_transfer WHERE hotel=? AND id=?", (hotel,uid)).fetchone()
     if not pair:
         raise HTTPException(409, "This match is no longer active.")
@@ -126,22 +175,23 @@ def history(db, hotel, batches, events):
     blocked = set()
     for p in db.execute("""SELECT p.*, a.data first_data,b.data second_data,
         u.recorded_at undone,u.sent reverse_sent,u.received reverse_received,m.currency
-        FROM transfer_pair p JOIN bank_row a ON a.batch=p.outgoing AND a.position=p.debit_row
+        FROM all_transfer_pairs p JOIN bank_row a ON a.batch=p.outgoing AND a.position=p.debit_row
         JOIN bank_row b ON b.batch=p.incoming AND b.position=p.credit_row
-        JOIN bank_run m ON m.batch=p.outgoing LEFT JOIN transfer_undo u ON u.pair=p.id
-        WHERE p.hotel=? ORDER BY p.rowid""", (hotel,)):
+        JOIN bank_run m ON m.batch=p.outgoing LEFT JOIN all_transfer_undos u ON u.pair=p.id
+        WHERE p.hotel=? ORDER BY p.recorded_at""", (hotel,)):
         a,b = json.loads(p["first_data"]),json.loads(p["second_data"])
         first,second = batches[p["outgoing"]],batches[p["incoming"]]
         common = dict(first, account=first["account"]+" → "+second["account"], position=p["debit_row"],
             description=a["description"],posted=a["posted"],amount=a["amount"], currency=p["currency"],
             original_file=second["filename"],original_description=b["description"],
             original_position=p["credit_row"],original_occurred=b["posted"],pair=p["id"],
-            actor="local-owner",kind="Transfer")
-        events.append(dict(common,title=p["kind"],at=p["recorded_at"],entry=p["sent"]+" / "+p["received"],
+            actor="local-owner",kind="Transfer",historical=bool(p["historical"]))
+        label = ("Historical · " if p["historical"] else "") + p["kind"]
+        events.append(dict(common,title=label,at=p["recorded_at"],entry=None if p["historical"] else p["sent"]+" / "+p["received"],
                            state="Reversed" if p["undone"] else "Matched",undo=None if p["undone"] else "unmatch"))
         if p["undone"]:
-            events.append(dict(common,title=p["kind"]+" undone",state="Reversed",at=p["undone"],
-                               entry=p["reverse_sent"]+" / "+p["reverse_received"]))
+            events.append(dict(common,title=label+" undone",state="Reversed",at=p["undone"],
+                               entry=None if p["historical"] else p["reverse_sent"]+" / "+p["reverse_received"]))
         else:
             blocked.update((p["outgoing"],p["incoming"]))
     return blocked

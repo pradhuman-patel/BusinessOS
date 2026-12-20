@@ -275,6 +275,9 @@ def banking(database, path, start=None):
             rows=existing(db,hotel)
             if rows:
                 loans.match(db, hotel, rows)
+                if start is None:
+                    profile=db.execute("SELECT * FROM hotel WHERE id=?", (hotel,)).fetchone()
+                    transfers.flag_historical(db,profile,rows)
                 openings=latest(db,hotel)
                 for r in rows:
                     opening=openings.get(r["account_id"])
@@ -286,7 +289,7 @@ def banking(database, path, start=None):
         _,profile=context(db,hotel,batch)
         rows=existing(db,hotel)
         loans.match(db,hotel,rows)
-        return profile, transfers.candidates(db,profile,rows,(batch,position))
+        return profile, transfers.candidates(db,profile,rows,(batch,position),testing=start is None)
 
     @router.get("/{batch}/row/{position}/matches")
     def matches(batch:str,position:int):
@@ -303,7 +306,7 @@ def banking(database, path, start=None):
     @router.post("/transfers/{uid}/undo")
     def unmatch(uid:str):
         with database(True) as (db,hotel):
-            return transfers.undo(db,ledger,hotel,uid)
+            return transfers.undo(db,ledger,hotel,uid,testing=start is None)
 
     @router.post("/{batch}/row/{position}/duplicate")
     def resolve(batch: str, position: int, review: DuplicateReview):
@@ -391,7 +394,7 @@ def post_review(db, ledger, hotel, batch, position, request):
         WHERE r.batch=? AND position=?""",(batch,position)).fetchone()
     if not result:
         raise HTTPException(404,"No processed transaction.")
-    if db.execute("""SELECT 1 FROM active_transfer WHERE hotel=? AND
+    if db.execute("""SELECT 1 FROM current_matches WHERE hotel=? AND
             ((outgoing=? AND debit_row=?) OR (incoming=? AND credit_row=?))""",
             (hotel,batch,position,batch,position)).fetchone():
         raise HTTPException(409,"Undo the transfer match first.")

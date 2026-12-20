@@ -26,6 +26,7 @@ type EventRecord = {
   original_occurred?: string;
   linked?: boolean;
   entry?: string;
+  historical?: boolean;
   reason?: string;
   counts?: Record<string, number>;
   pair?: string;
@@ -123,7 +124,9 @@ function Undo({
         </p>
         <p>
           {e.undo === "unmatch"
-            ? "Reverse both sides on their original posting dates and return the transactions to review."
+            ? e.historical
+              ? "Remove the historical link. Balances and financial totals will stay unchanged."
+              : "Reverse both sides on their original posting dates and return the transactions to review."
             : e.undo === "reopen"
               ? "Return this pair to Pending review. Balances stay unchanged."
               : e.undo === "reverse"
@@ -405,7 +408,9 @@ export function ReviewHistory({
           done={() => {
             tell(
               selected.undo === "unmatch"
-                ? "Match undone. Both postings reversed."
+                ? selected.historical
+                  ? "Historical match undone. Balances unchanged."
+                  : "Match undone. Both postings reversed."
                 : selected.undo === "reopen"
                   ? "Decision reopened. Check Pending review."
                   : selected.undo === "reverse"

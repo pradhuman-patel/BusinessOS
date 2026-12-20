@@ -212,7 +212,7 @@ def import_routes(path, profile_store, start=None):
                     AND NOT EXISTS (SELECT 1 FROM bank_action v WHERE v.batch=a.batch
                     AND v.position=a.position AND v.decision='Reverse')""",(batch,)).fetchone():
                 reject("Reverse posted activity before withdrawing this source.",409)
-            if db.execute("SELECT 1 FROM active_transfer WHERE hotel=? AND (outgoing=? OR incoming=?)",
+            if db.execute("SELECT 1 FROM current_matches WHERE hotel=? AND (outgoing=? OR incoming=?)",
                           (hotel,batch,batch)).fetchone():
                 reject("Undo the transfer match in Review history before withdrawing.",409)
             synxis.reverse(db, book, hotel, batch)
