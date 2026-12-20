@@ -245,6 +245,7 @@ export function Imports({
         body,
       });
       if (approve) {
+        if (result.source === "Loan") await reload();
         receipt.current = result.id;
         if (location.hash === "#upload") location.hash = "transactions";
         return;
@@ -513,7 +514,12 @@ export function Imports({
                 }}
               />
             ))}
-          {detail.loan && <LoanReport report={detail.loan} />}
+          {detail.loan && (
+            <LoanReport
+              report={detail.loan}
+              active={!detail.withdrawn_at && /\.csv$/i.test(detail.filename)}
+            />
+          )}
           <Items key={detail.token || detail.id} data={detail} />
           {detail.withdrawn_at && (
             <p>
@@ -568,6 +574,7 @@ export function Imports({
                         body: JSON.stringify({ reason }),
                       },
                     );
+                    await reload();
                     view({ ...detail, ...result });
                     tell(
                       "Import withdrawn. The original file and history are preserved.",

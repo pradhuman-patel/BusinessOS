@@ -10,6 +10,7 @@ const columns = {
 };
 
 export type Report = {
+  matched?: number;
   currency: string;
   start: string;
   end: string;
@@ -18,7 +19,13 @@ export type Report = {
   periods: Record<string, string>[];
 };
 
-export function LoanReport({ report }: { report: Report }) {
+export function LoanReport({
+  report,
+  active,
+}: {
+  report: Report;
+  active: boolean;
+}) {
   const format = money(report.currency);
   const amount = (value: string) => format(BigInt(value));
   const total = report.periods[0];
@@ -68,8 +75,17 @@ export function LoanReport({ report }: { report: Report }) {
         </p>
       )}
       <p>
-        This report covers only this file. Saving it leaves account balances and
-        ledger entries unchanged.
+        {active
+          ? "The latest approved CSV supplies the loan balance. Bank matches do not create ledger entries."
+          : "This report is excluded from balance synchronization and bank matching."}
+        {active && report.matched != null && (
+          <>
+            {" "}
+            {report.matched} of {total.payments} payments matched.{" "}
+            <a href="#activity">View bank activity</a> and filter by Loan
+            matched.
+          </>
+        )}
       </p>
     </section>
   );

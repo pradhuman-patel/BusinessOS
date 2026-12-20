@@ -393,7 +393,10 @@ export function Dashboard({
     (a.pending_deposits ?? []).map((p) => ({ ...p, account: a.name })),
   );
   const snapshots = active.filter(
-    (a) => a.bank_snapshot?.minor != null && !a.bank_snapshot.issue,
+    (a) =>
+      a.kind !== "Loan" &&
+      a.bank_snapshot?.minor != null &&
+      !a.bank_snapshot.issue,
   );
   function total(group: Account[]) {
     const known = group.filter((r) => displayed(r) != null);
@@ -650,7 +653,7 @@ export function Dashboard({
                   ))}
                 </div>
               )}
-              {overview && verified.length > 0 && (
+              {overview && active.some((r) => displayed(r) != null) && (
                 <section className="coverage balance-summary">
                   <div>
                     <h2>Active balances</h2>
@@ -663,6 +666,18 @@ export function Dashboard({
                   </div>
                   <div>
                     Loan principal owed<p>{amount(loans)}</p>
+                    {active
+                      .filter(
+                        (a) =>
+                          a.kind === "Loan" &&
+                          a.bank_snapshot &&
+                          !a.bank_snapshot.issue,
+                      )
+                      .map((a) => (
+                        <small key={a.id}>
+                          {a.name} · CSV {a.bank_snapshot!.date}
+                        </small>
+                      ))}
                   </div>
                   <div>
                     Cash less cards and loans
@@ -799,7 +814,7 @@ export function Dashboard({
                                     )}
                                 </small>
                               )}
-                            {!overview && (
+                            {!overview && r.kind !== "Loan" && (
                               <small>
                                 Latest processed: {r.bank_through || "None"} ·
                                 Last reconciliation: None

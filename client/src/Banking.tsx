@@ -25,6 +25,8 @@ type Row = {
   issue: string;
   kind: string;
   reference: string;
+  loan?: Record<string, string>;
+  loan_review?: boolean;
   suggestion: string;
   category: string;
   decision: string;
@@ -270,6 +272,7 @@ function Rows({
         r.description,
         r.posted,
         r.suggestion,
+        r.loan?.name,
         r.reference,
         r.filename,
         r.category,
@@ -376,6 +379,14 @@ function Rows({
                   : r.resolution === "duplicate"
                     ? "Marked duplicate"
                     : r.decision || r.suggestion}
+                {r.loan && (
+                  <>
+                    {" "}
+                    · {r.loan.name} · {r.loan.date}
+                  </>
+                )}
+                {r.loan_review &&
+                  " · Possible loan payment — verify against lender"}
                 {r.kind && " · " + r.kind}
                 {r.reference ? " · #" + r.reference : ""}
               </small>
@@ -674,19 +685,21 @@ function Review({
   const posted = r.status === "Posted";
   const deposit = BigInt(r.amount) > 0n;
   const decision = posted ? "Reverse" : deposit ? "Deposit clearing" : category;
-  const blocked = !account
-    ? "Account is archived or unavailable."
-    : posted
-      ? ""
-      : ["Duplicate", "Reversed"].includes(r.status)
-        ? "This row is excluded from posting."
-        : !account.opening
-          ? "Verify the account opening balance first."
-          : r.posted < account.opening.as_of
-            ? "Historical activity before your opening date. Excluded from posting."
-            : ["Payment or transfer", "Card credit"].includes(r.suggestion)
-              ? "Payment, transfer and credit matching is pending."
-              : "";
+  const blocked = r.loan
+    ? "Automatic loan match. No ledger entry created."
+    : !account
+      ? "Account is archived or unavailable."
+      : posted
+        ? ""
+        : ["Duplicate", "Reversed"].includes(r.status)
+          ? "This row is excluded from posting."
+          : !account.opening
+            ? "Verify the account opening balance first."
+            : r.posted < account.opening.as_of
+              ? "Historical activity before your opening date. Excluded from posting."
+              : ["Payment or transfer", "Card credit"].includes(r.suggestion)
+                ? "Payment, transfer and credit matching is pending."
+                : "";
   return (
     <dialog
       ref={ref}
@@ -706,6 +719,31 @@ function Review({
         {fmt(BigInt(r.amount))} · {r.account_name}
       </h3>
       <p>{r.description}</p>
+      {r.loan && (
+        <div className="comparison">
+          <h3>
+            {r.loan.name} · {r.loan.date}
+          </h3>
+          <p>
+            {r.loan.filename} · row {r.loan.position}
+          </p>
+          <p>
+            Principal {fmt(BigInt(r.loan.principal))} · Interest{" "}
+            {fmt(BigInt(r.loan.interest))}
+          </p>
+          <p>
+            Escrow {fmt(BigInt(r.loan.escrow))} · Late charges{" "}
+            {fmt(BigInt(r.loan["late charge"]))}
+          </p>
+          <p>Remaining principal {fmt(BigInt(r.loan.balance))}</p>
+        </div>
+      )}
+      {r.loan_review && (
+        <p>
+          Possible loan payment. Check the lender statement before categorizing
+          this withdrawal.
+        </p>
+      )}
       {pair && account && (
         <div className="comparison">
           <h3>

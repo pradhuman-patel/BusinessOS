@@ -1,5 +1,6 @@
 """Read-only bank snapshots and off-ledger merchant deposit tracking."""
 import json
+import loans
 from collections import defaultdict
 
 SCHEMA = """
@@ -86,8 +87,12 @@ def pending(db, hotel, through):
 def attach_balances(db, hotel, accounts, through):
     has_bank = db.execute("SELECT 1 FROM sqlite_master WHERE name='bank_run'").fetchone()
     balances = snapshots(db, hotel, through) if has_bank else {}
+    lender = loans.snapshots(db, hotel, through)
     waiting = pending(db, hotel, through) if has_bank else {}
     for account in accounts:
+        if account["kind"] == "Loan":
+            account["bank_snapshot"] = lender.get(account["id"])
+            continue
         if account["kind"] not in ("Checking", "Savings"):
             continue
         key = account["id"]

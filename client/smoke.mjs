@@ -297,7 +297,13 @@ with sqlite3.connect(sys.argv[1]) as db:
   await click("Preview document");
   await page.locator(".loan-report").getByText("$171.25").waitFor();
   await fits();
-  console.log("Loan preview checks passed");
+  await click("Approve import");
+  await entry("loan.csv");
+  await page.getByText(/0 of 1 payments matched/).waitFor();
+  await click("Dashboard");
+  await page.getByText(/Loan B · CSV 2026-01-01/).waitFor();
+  await fits();
+  console.log("Loan synchronization checks passed");
   console.log("Duplicate review checks passed");
   console.log("Import browser checks passed");
   console.log("Account browser checks passed");

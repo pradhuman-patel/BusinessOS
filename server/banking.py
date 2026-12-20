@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict
 
 import bank_balances
+import loans
 import review_history
 from ledger import Ledger, Line, Entry, Posting, MAX_UNITS
 from openings import latest, today
@@ -271,10 +272,11 @@ def banking(database, path):
         with database() as (db,hotel):
             rows=existing(db,hotel)
             if rows:
+                loans.match(db, hotel, rows)
                 openings=latest(db,hotel)
                 for r in rows:
                     opening=openings.get(r["account_id"])
-                    if opening and r["posted"]<opening["as_of"] and r["status"]=="Pending":
+                    if opening and r["posted"]<opening["as_of"] and r["status"]=="Pending" and not r.get("loan_review"):
                         r["status"]="Before opening"
             return rows
 
@@ -387,6 +389,10 @@ def post_review(db, ledger, hotel, batch, position, request):
             raise HTTPException(409,"Duplicate or previously reviewed transaction.")
         if row["status"]=="Possible duplicate" and not request.distinct:
             raise HTTPException(409,"Confirm this is a separate transaction.")
+        activity = existing(db, hotel)
+        loans.match(db, hotel, activity)
+        if any(r.get("loan") and r["batch"] == batch and r["position"] == position for r in activity):
+            raise HTTPException(409, "Matched loan payments cannot be posted as expenses.")
         value=int(row["amount"])
         if row["suggestion"] in ("Payment or transfer","Card credit"):
             raise HTTPException(409,"Requires payment, transfer or credit matching.")

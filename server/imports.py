@@ -181,8 +181,17 @@ def import_routes(path, profile_store):
             items = [dict(position=r["position"], cells=json.loads(r["content"]), status=r["status"])
                      for r in db.execute("SELECT * FROM source_item WHERE batch_id=? ORDER BY position", (batch,))]
             report = db.execute("SELECT report FROM loan_report WHERE batch=?", (batch,)).fetchone()
+            loan = json.loads(report[0]) if report else None
+            if loan and not row["withdrawn_at"] and row["filename"].lower().endswith(".csv"):
+                activity = banking.existing(db, hotel)
+                loans.match(db, hotel, activity)
+                dates = {day for day, _, values in loans.events_for(json.loads(headers), items, loan["currency"])
+                         if values["amount"]}
+                loan["matched"] = sum(1 for r in activity if r.get("loan")
+                    and r["loan"]["account"] == row["account_id"] and r["loan"]["date"] in dates
+                    and r["currency"] == loan["currency"])
             return summary(row) | dict(headers=json.loads(headers), items=items,
-                                       loan=json.loads(report[0]) if report else None)
+                                       loan=loan)
 
     @router.post("/{batch}/withdraw")
     def withdraw(batch: str, change: Withdrawal):
