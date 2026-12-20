@@ -1,5 +1,6 @@
 """Local source intake only. Never writes journal entries or account activity."""
 import banking
+import loans
 import csv
 import hashlib
 import hmac
@@ -28,6 +29,9 @@ CREATE TABLE IF NOT EXISTS source_batch (
     source TEXT NOT NULL, source_date TEXT NOT NULL, account_id TEXT, account_name TEXT,
     parser TEXT NOT NULL, approved_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     actor TEXT NOT NULL, headers TEXT NOT NULL, counts TEXT NOT NULL, token TEXT UNIQUE NOT NULL
+);
+CREATE TABLE IF NOT EXISTS loan_report (
+    batch TEXT PRIMARY KEY REFERENCES source_batch(id), report TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS batch_lookup ON source_batch(hotel_id,checksum);
 CREATE TABLE IF NOT EXISTS source_item (
@@ -176,7 +180,9 @@ def import_routes(path, profile_store):
             headers = db.execute("SELECT headers FROM source_batch WHERE id=?", (batch,)).fetchone()[0]
             items = [dict(position=r["position"], cells=json.loads(r["content"]), status=r["status"])
                      for r in db.execute("SELECT * FROM source_item WHERE batch_id=? ORDER BY position", (batch,))]
-            return summary(row) | dict(headers=json.loads(headers), items=items)
+            report = db.execute("SELECT report FROM loan_report WHERE batch=?", (batch,)).fetchone()
+            return summary(row) | dict(headers=json.loads(headers), items=items,
+                                       loan=json.loads(report[0]) if report else None)
 
     @router.post("/{batch}/withdraw")
     def withdraw(batch: str, change: Withdrawal):
@@ -193,7 +199,7 @@ def import_routes(path, profile_store):
 
     @router.post("/{action}")
     def intake(action: Literal["preview", "approve"], file: UploadFile,
-               source: Annotated[Literal["Bank", "Credit card", "SynXis", "Other"], Form()],
+               source: Annotated[Literal["Bank", "Credit card", "Loan", "SynXis", "Other"], Form()],
                source_date: Annotated[date, Form()], account_id: Annotated[str, Form()] = "",
                token: Annotated[str, Form()] = "", reviewed: Annotated[bool, Form()] = False):
         approve = action == "approve"
@@ -212,12 +218,12 @@ def import_routes(path, profile_store):
         checksum = hashlib.sha256(raw).hexdigest()
         with database(approve) as (db, hotel):
             account_name = None
-            if source in ("Bank", "Credit card"):
+            if source in ("Bank", "Credit card", "Loan"):
                 if not account_id or not db.execute("SELECT 1 FROM sqlite_master WHERE name='account_revision'").fetchone():
                     reject("Select a financial account.")
                 account = db.execute("""SELECT * FROM account_revision WHERE hotel_id=? AND id=?
                     ORDER BY version DESC LIMIT 1""", (hotel, account_id)).fetchone()
-                kinds = ("Checking", "Savings") if source == "Bank" else ("Credit card",)
+                kinds = ("Checking", "Savings") if source == "Bank" else (source,)
                 if not account or account["archived"] or account["kind"] not in kinds:
                     reject("Select an active account matching this source.")
                 account_name = account["name"]
@@ -233,6 +239,13 @@ def import_routes(path, profile_store):
                     return summary(saved)
             duplicate = db.execute(SUMMARY+" AND b.checksum=? AND w.batch_id IS NULL",
                                    (hotel, checksum)).fetchone()
+            loan = None
+            if source == "Loan":
+                currency = db.execute("SELECT currency FROM hotel WHERE id=?", (hotel,)).fetchone()[0]
+                try:
+                    loan = loans.calculate(headers, items, currency)
+                except ValueError as exc:
+                    reject(str(exc))
             seen = set()
             for item in items:
                 fingerprint = item["fingerprint"]
@@ -249,10 +262,10 @@ def import_routes(path, profile_store):
             counts = {s:sum(i["status"] == s for i in items) for s in ("new","duplicate","ambiguous","invalid")}
             generation = db.execute("SELECT count(*) FROM source_batch WHERE hotel_id=? AND checksum=?",
                                     (hotel, checksum)).fetchone()[0]
-            signature = hmac.new(key, json.dumps([hotel, generation, meta, counts, [i["status"] for i in items]]).encode(),
+            signature = hmac.new(key, json.dumps([hotel, generation, meta, counts, loan, [i["status"] for i in items]]).encode(),
                                  "sha256").hexdigest()
             if not approve:
-                return meta | dict(headers=headers, items=items, counts=counts, token=signature,
+                return meta | dict(headers=headers, items=items, loan=loan, counts=counts, token=signature,
                                    duplicate_id=duplicate["id"] if duplicate else None)
             if duplicate or counts["invalid"] or not token.isascii() or not hmac.compare_digest(token, signature):
                 reject("Invalid, duplicate or changed preview. Check the file and preview again.", 409)
@@ -265,6 +278,8 @@ def import_routes(path, profile_store):
                 :parser,'local-owner',:headers,:counts,:token)""",
                 meta | dict(id=batch, hotel=hotel, raw=raw, headers=json.dumps(headers),
                             counts=json.dumps(counts), token=signature))
+            if loan:
+                db.execute("INSERT INTO loan_report VALUES (?,?)", (batch, json.dumps(loan)))
             db.executemany("INSERT INTO source_item VALUES (?,?,?,?,?)",
                 [(batch,i["position"],i["fingerprint"],json.dumps(i["cells"]),i["status"]) for i in items])
             return summary(db.execute(SUMMARY+" AND b.id=?", (hotel, batch)).fetchone())

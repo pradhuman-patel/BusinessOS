@@ -283,6 +283,21 @@ with sqlite3.connect(sys.argv[1]) as db:
   await click("Pending review");
   await page.locator(".activity-row").waitFor();
   console.log("History checks passed");
+  await click("Upload");
+  await page.setInputFiles("input[type=file]", {
+    name: "loan.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(
+      "Date,Type,Amount,Principal,Interest,Escrow,Late Charge,Balance\n01-01-2026,Payment,50,30,20,0,0,171.25",
+    ),
+  });
+  await page.selectOption("select[name=source]", "Loan");
+  await page.selectOption("select[name=account_id]", { label: "Loan B" });
+  await page.fill("input[name=source_date]", "2026-01-01");
+  await click("Preview document");
+  await page.locator(".loan-report").getByText("$171.25").waitFor();
+  await fits();
+  console.log("Loan preview checks passed");
   console.log("Duplicate review checks passed");
   console.log("Import browser checks passed");
   console.log("Account browser checks passed");

@@ -1,3 +1,4 @@
+import { LoanReport, type Report } from "./LoanReport";
 import { ReviewHistory } from "./ReviewHistory";
 import { Activity, Process, type BankAccount } from "./Banking";
 import { useEffect, useRef, useState, type FormEvent } from "react";
@@ -27,6 +28,7 @@ type Summary = {
   parser: string;
 };
 type Preview = Summary & {
+  loan?: Report | null;
   token?: string;
   duplicate_id?: string;
   headers: string[];
@@ -175,11 +177,11 @@ export function Imports({
   const [reason, explain] = useState("");
   const [withdraw, confirm] = useState(false);
   const form = useRef<HTMLFormElement>(null);
-  const accountRequired = source === "Bank" || source === "Credit card";
+  const accountRequired = ["Bank", "Credit card", "Loan"].includes(source);
   const options = accounts.filter((a) =>
     source === "Bank"
       ? ["Checking", "Savings"].includes(a.kind)
-      : a.kind === "Credit card",
+      : a.kind === source,
   );
   const preview = !!detail?.token;
   const blocked =
@@ -388,6 +390,7 @@ export function Imports({
                 >
                   <option value="">Confirm source</option>
                   <option value="Bank">Bank statement or export</option>
+                  <option value="Loan">Loan payment export</option>
                   <option value="Credit card">
                     Credit card statement or export
                   </option>
@@ -510,6 +513,7 @@ export function Imports({
                 }}
               />
             ))}
+          {detail.loan && <LoanReport report={detail.loan} />}
           <Items key={detail.token || detail.id} data={detail} />
           {detail.withdrawn_at && (
             <p>
@@ -535,11 +539,13 @@ export function Imports({
                   review.
                 </label>
               )}
-              <p>
-                Check the source and extracted text. This preview checks
-                structure and exact matches only. Amounts and dates have not
-                been reconciled.
-              </p>
+              {!detail.loan && (
+                <p>
+                  Check the source and extracted text. This preview checks
+                  structure and exact matches only. Amounts and dates have not
+                  been reconciled.
+                </p>
+              )}
               <div className="end">
                 <button form="upload-form" disabled={busy || !!blocked}>
                   {busy ? "Saving…" : "Approve import"}

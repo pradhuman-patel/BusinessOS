@@ -176,3 +176,28 @@
     grid-template-columns: 1fr;
   }
 }
+
+.loan-report {
+  margin-block: 24px;
+  padding: 18px;
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  min-width: 0;
+}
+.loan-report strong {
+  font-size: 24px;
+  font-variant-numeric: tabular-nums;
+}
+.loan-report table :is(th, td) {
+  min-width: auto;
+  white-space: nowrap;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.loan-report tbody th {
+  position: static;
+  text-align: left;
+}
+.loan-report tbody tr:first-child {
+  font-weight: 700;
+}
