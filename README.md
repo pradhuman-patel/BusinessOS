@@ -4,7 +4,18 @@
 
 BusinessOS is designed to bring daily hotel reports, bank transactions, credit cards, loans and cash counts into one workspace. Owners will be able to see how the property is performing, find gaps in the books and trace a reported total back to the records behind it.
 
-> **Project status** — The first release is in design. The features below are planned for a single-property pilot. There is no installable application yet.
+## Local workspaces
+
+After installing client and server dependencies, run these commands from the project root in separate terminals.
+
+| Workspace | Start command | Local address | SQLite file |
+| --- | --- | --- | --- |
+| Testing | `npm start` | [Testing](http://127.0.0.1:8000) | `~/.businessos/hotel.sqlite3` |
+| Production | `npm run production` | [Production](http://127.0.0.1:8001) | `~/.businessos/production.sqlite3` |
+
+Testing retains existing data. Production opens with an empty hotel setup and a fixed accounting start of January 1, 2027. Check the environment label before entering data. The development server uses testing.
+
+Create the official hotel profile and accounts in production. On January 1 or later, enter verified December 31 closing amounts as January 1 opening balances. Use bank and card exports with posting dates from January 1 onward and loan exports containing only activity from that date. Mixed-period exports require a new export before processing. Keep backups of the two databases separate.
 
 ## A typical day with BusinessOS
 

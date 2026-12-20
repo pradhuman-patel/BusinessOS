@@ -297,9 +297,11 @@ function AccountDialog({
 }
 
 export function Dashboard({
+  environment,
   hotel,
   edit,
 }: {
+  environment: React.ReactNode;
   hotel: Profile;
   edit: () => void;
 }) {
@@ -518,6 +520,7 @@ export function Dashboard({
           <div className="property">
             <HotelIcon size={21} />
             <div>
+              <div>{environment}</div>
               <b>{hotel.name}</b>
               <p>{hotel.location}</p>
             </div>

@@ -263,7 +263,7 @@ def context(db, hotel, batch):
     return source,db.execute("SELECT * FROM hotel WHERE id=?",(hotel,)).fetchone()
 
 
-def banking(database, path):
+def banking(database, path, start=None):
     router=APIRouter(prefix="/api/banking")
     ledger=Ledger(path)
 
@@ -324,6 +324,10 @@ def banking(database, path):
                 "SELECT * FROM source_item WHERE batch_id=? ORDER BY position",(batch,))]
             card=source["source"]=="Credit card"
             rows=normalize(json.loads(source["headers"]), inputs,mapping,profile["currency"],card)
+            if start:
+                for row in rows:
+                    if row.get("posted") and row["posted"] < start.isoformat():
+                        row.update(status="Invalid", issue=f"Export posted activity from {start} onward.")
             running=check_running(rows,card)
             overlaps(rows,existing(db,hotel,source["account_id"]))
             if action=="process":

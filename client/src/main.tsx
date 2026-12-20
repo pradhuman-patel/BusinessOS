@@ -29,6 +29,8 @@ export type Profile = Record<Exclude<Key, "rooms">, string> & {
   id: string;
 };
 type Setup = {
+  environment: "Testing" | "Production";
+  official_start: string | null;
   profile: Profile | null;
   zones: string[];
   currencies: Record<string, string>;
@@ -45,7 +47,9 @@ function App() {
     try {
       const res = await fetch("/api/setup");
       if (!res.ok) throw Error();
-      setData(await res.json());
+      const setup: Setup = await res.json();
+      document.title = setup.environment + " · BusinessOS";
+      setData(setup);
     } catch {
       report(
         "Couldn’t open your profile. Check the local server and try again.",
@@ -64,7 +68,16 @@ function App() {
     );
   const { profile: p, zones, currencies } = data;
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  if (p && !editing) return <Dashboard hotel={p} edit={() => edit(true)} />;
+  const environment = (
+    <span className="environment" data-mode={data.environment}>
+      {data.environment}
+      {data.official_start && " · Starts Jan 1, 2027"}
+    </span>
+  );
+  if (p && !editing)
+    return (
+      <Dashboard environment={environment} hotel={p} edit={() => edit(true)} />
+    );
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy || !data) return;
@@ -142,6 +155,7 @@ function App() {
       </aside>
       <main>
         <div className="content">
+          {environment}
           <div className="eyebrow">
             {p ? "Settings" : "Welcome to BusinessOS"}
           </div>
@@ -163,6 +177,7 @@ function App() {
                   name: k,
                   required: true,
                   defaultValue:
+                    (k === "start_date" ? data.official_start : null) ??
                     p?.[k] ??
                     (k === "timezone" && zones.includes(zone) ? zone : ""),
                   "aria-invalid": !!errors[k],
@@ -200,6 +215,7 @@ function App() {
                       ) : (
                         <Input
                           {...props}
+                          readOnly={k === "start_date" && !!data.official_start}
                           type={k === "start_date" ? "date" : "text"}
                           inputMode={k === "rooms" ? "numeric" : undefined}
                           placeholder={placeholder}

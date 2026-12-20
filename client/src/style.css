@@ -217,3 +217,19 @@ dl div {
     transition: none !important;
   }
 }
+
+.environment {
+  display: inline-block;
+  padding: 4px 9px;
+  margin-bottom: 6px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.4;
+  font-weight: 700;
+  background: #fff1cf;
+  color: #784509;
+}
+.environment[data-mode="Production"] {
+  background: #d8f4e5;
+  color: #104f40;
+}

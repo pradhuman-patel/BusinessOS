@@ -150,7 +150,7 @@ def summary(row):
     return dict(row) | {"counts": json.loads(row["counts"])}
 
 
-def import_routes(path, profile_store):
+def import_routes(path, profile_store, start=None):
     router = APIRouter(prefix="/api/imports")
     key = secrets.token_bytes(32)
 
@@ -211,6 +211,8 @@ def import_routes(path, profile_store):
                source: Annotated[Literal["Bank", "Credit card", "Loan", "SynXis", "Other"], Form()],
                source_date: Annotated[date, Form()], account_id: Annotated[str, Form()] = "",
                token: Annotated[str, Form()] = "", reviewed: Annotated[bool, Form()] = False):
+        if start and source_date < start:
+            reject(f"Choose a production document dated {start} or later.")
         approve = action == "approve"
         name = Path((file.filename or "").replace("\\", "/")).name
         raw = file.file.read(MAX_BYTES + 1)
@@ -253,6 +255,8 @@ def import_routes(path, profile_store):
                 currency = db.execute("SELECT currency FROM hotel WHERE id=?", (hotel,)).fetchone()[0]
                 try:
                     loan = loans.calculate(headers, items, currency)
+                    if start and loan["start"] < start.isoformat():
+                        reject(f"Export loan activity from {start} onward for production.")
                 except ValueError as exc:
                     reject(str(exc))
             seen = set()
@@ -293,4 +297,4 @@ def import_routes(path, profile_store):
                 [(batch,i["position"],i["fingerprint"],json.dumps(i["cells"]),i["status"]) for i in items])
             return summary(db.execute(SUMMARY+" AND b.id=?", (hotel, batch)).fetchone())
 
-    return router, banking.banking(database, path)
+    return router, banking.banking(database, path, start)

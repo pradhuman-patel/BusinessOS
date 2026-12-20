@@ -45,7 +45,39 @@ class Profile(BaseModel):
         return value
 
 
-def create_app(path: Path):
+OFFICIAL_START = date(2027, 1, 1)
+DATA_DIR = Path.home() / ".businessos"
+PRODUCTION_DB = DATA_DIR / "production.sqlite3"
+
+
+def check_database(path, production):
+    # Never adopt an existing unmarked database as official books.
+    if production:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if path.is_symlink():
+            raise RuntimeError("Production requires a separate regular database file.")
+        try:
+            path.touch(mode=0o600, exist_ok=False)
+        except FileExistsError:
+            pass
+        else:
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("CREATE TABLE official_books (start_date TEXT PRIMARY KEY NOT NULL)")
+                db.execute("INSERT INTO official_books VALUES (?)", (OFFICIAL_START.isoformat(),))
+    elif path.resolve() == PRODUCTION_DB.resolve():
+        raise RuntimeError("The production database cannot be used for testing.")
+    if path.is_file():
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            marked = db.execute("SELECT 1 FROM sqlite_master WHERE name='official_books'").fetchone()
+            if bool(marked) != production:
+                raise RuntimeError("Database environment mismatch. Check the database path.")
+            if production and db.execute("SELECT start_date FROM official_books").fetchall() != [(OFFICIAL_START.isoformat(),)]:
+                raise RuntimeError("Unexpected production accounting start date.")
+
+
+def create_app(path: Path, *, production=False):
+    check_database(path, production)
+    start = OFFICIAL_START if production else None
     api = FastAPI()
     api.state.ledger = Ledger(path)
     api.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"])
@@ -56,6 +88,11 @@ def create_app(path: Path):
         return JSONResponse({"detail": "Local storage unavailable"}, status_code=503)
 
     def profile_store(profile=None):
+        if production:
+            if not path.is_file():
+                raise HTTPException(503, "Production database unavailable.")
+            if profile and profile.start_date != start:
+                raise HTTPException(422, "Production accounting starts January 1, 2027.")
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         with closing(sqlite3.connect(path)) as db, db:
             db.row_factory = sqlite3.Row
@@ -90,14 +127,15 @@ def create_app(path: Path):
 
     @api.get("/api/setup")
     def setup():
-        return {"profile": profile_store(), "zones": ZONES, "currencies": CURRENCIES}
+        return {"environment": "Production" if production else "Testing",
+                "official_start": start, "profile": profile_store(), "zones": ZONES, "currencies": CURRENCIES}
 
     @api.put("/api/profile")
     def save(profile: Profile):
         return profile_store(profile)
 
     api.include_router(directory(path, profile_store))
-    for router in import_routes(path, profile_store):
+    for router in import_routes(path, profile_store, start):
         api.include_router(router)
 
     dist = Path(__file__).resolve().parents[1] / "client" / "dist"
@@ -106,4 +144,8 @@ def create_app(path: Path):
     return api
 
 
-app = create_app(Path(os.getenv("BUSINESSOS_DB", Path.home() / ".businessos" / "hotel.sqlite3")))
+def production_app():
+    return create_app(PRODUCTION_DB, production=True)
+
+
+app = create_app(Path(os.getenv("BUSINESSOS_DB", DATA_DIR / "hotel.sqlite3")))

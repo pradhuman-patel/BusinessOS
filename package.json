@@ -5,6 +5,7 @@
     "dev": "npm --prefix client run dev",
     "build": "npm --prefix client run build",
     "api": "cd server && .venv/bin/python -m uvicorn backend:app",
+    "production": "npm run build && cd server && .venv/bin/python -m uvicorn backend:production_app --factory --host 127.0.0.1 --port 8001",
     "test": "cd server && .venv/bin/python -m pytest -q",
     "start": "npm run build && npm run api",
     "test:browser": "npm --prefix client run test:browser"
