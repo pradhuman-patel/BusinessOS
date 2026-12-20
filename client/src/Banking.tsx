@@ -293,7 +293,7 @@ function Rows({
         <Input
           type="search"
           aria-label="Search activity"
-          placeholder="Search description, date or check"
+          placeholder="Search activity"
           value={term}
           onChange={(e) => search(e.target.value)}
         />
@@ -360,6 +360,14 @@ function Rows({
           </div>
         )}
       </div>
+      {!!filtered.length && (
+        <div className="activity-head">
+          <span>Posted / account</span>
+          <span>Description</span>
+          <span>Status</span>
+          <span className="signed">Amount</span>
+        </div>
+      )}
       {filtered.slice(start, start + 25).map((r) => {
         const body = r.issue ? (
           <span role="alert">
@@ -372,7 +380,9 @@ function Rows({
               <small>{r.account_name || "Row " + r.position}</small>
             </span>
             <span>
-              {r.description}
+              <span className={select ? "activity-description" : undefined}>
+                {r.description}
+              </span>
               <small>
                 {r.resolution === "separate"
                   ? "Confirmed separate"
@@ -587,7 +597,7 @@ export function Activity({
                 currency={currency}
                 select={select}
               />
-              <h3 className="mt-6">
+              <h3 className="mt-3">
                 Imported items to review ({queue.length})
               </h3>
               <p>

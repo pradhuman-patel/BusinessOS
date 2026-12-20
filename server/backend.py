@@ -1,3 +1,4 @@
+from backups import RestoreGate, backup_routes
 from imports import import_routes
 from ledger import Ledger
 from accounts import directory
@@ -80,6 +81,8 @@ def create_app(path: Path, *, production=False):
     start = OFFICIAL_START if production else None
     api = FastAPI()
     api.state.ledger = Ledger(path)
+    api.add_middleware(RestoreGate)
+    api.include_router(backup_routes(path, start))
     api.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"])
 
     @api.exception_handler(sqlite3.Error)

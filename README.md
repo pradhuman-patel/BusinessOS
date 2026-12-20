@@ -17,6 +17,14 @@ Testing retains existing data. Production opens with an empty hotel setup and a 
 
 Create the official hotel profile and accounts in production. On January 1 or later, enter verified December 31 closing amounts as January 1 opening balances. Use bank and card exports with posting dates from January 1 onward and loan exports containing only activity from that date. Mixed-period exports require a new export before processing. Keep backups of the two databases separate.
 
+## Backup and restore
+
+Open **Edit profile → Backup and restore** or use the same panel on the initial setup screen. Select **Back up Testing** or **Back up Production**. Each snapshot includes the entire local database, including original uploads. The two histories live under `~/.businessos/backups/testing/` and `~/.businessos/backups/production/`.
+
+Close other tabs and any additional servers using the same database before restoring. Choose a timestamp, select **Restore**, and type the environment name. BusinessOS checks the file checksum, database integrity and environment, then saves the current state before replacing it. To undo, restore the **Before restore** snapshot from that operation.
+
+Backups are local, unencrypted and retained until manually removed. Keep a copy on a separate encrypted drive to protect against device loss. Preserve the folder structure and filenames when copying backups back to this computer. Only restore trusted files.
+
 ## A typical day with BusinessOS
 
 1. **Import the day's records.** Upload a SynXis daily report and a bank or card export. Confirm the business date and account, then preview new rows, duplicates and errors before approving the import.

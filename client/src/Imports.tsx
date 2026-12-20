@@ -278,15 +278,13 @@ export function Imports({
                       : "Transactions"
                     : "Import history"}
           </h1>
-          <p>
-            {reviews
-              ? "Check decisions and undo eligible changes. Times use your hotel’s time zone."
-              : pending
-                ? "Check expected deposits and review imported activity before posting."
-                : activity
-                  ? "All processed bank and card transactions, including historical records."
-                  : "Documents stay on this device. Saving a file won’t post transactions or change balances."}
-          </p>
+          {!activity && (
+            <p>
+              {reviews
+                ? "Times use your hotel’s time zone."
+                : "Files stay on this device. Saving a document creates no ledger entries."}
+            </p>
+          )}
         </div>
         {upload ? (
           <a href="#transactions">
@@ -304,11 +302,7 @@ export function Imports({
             <ArrowLeft size={16} />
             Back to history
           </button>
-        ) : (
-          <a href="#upload">
-            Upload document <Upload size={17} />
-          </a>
-        )}
+        ) : null}
       </div>
       {!upload && !detail && (
         <div className="import-tabs">

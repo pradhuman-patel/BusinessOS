@@ -1,3 +1,4 @@
+import { Backups } from "./Backups";
 import { useState, useEffect, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -11,7 +12,7 @@ import {
   Coins,
 } from "lucide-react";
 import { Input } from "./components/ui/input";
-import { Hotel } from "./Hotel";
+
 import "@fontsource-variable/inter/index.css";
 import "./style.css";
 
@@ -50,6 +51,13 @@ function App() {
       const setup: Setup = await res.json();
       document.title = setup.environment + " · BusinessOS";
       setData(setup);
+      if (sessionStorage.getItem("restored") === setup.environment) {
+        sessionStorage.removeItem("restored");
+        window.alert(
+          setup.environment +
+            " restored. The previous data is saved under Backup and restore.",
+        );
+      }
     } catch {
       report(
         "Couldn’t open your profile. Check the local server and try again.",
@@ -133,32 +141,15 @@ function App() {
   }
   return (
     <div className="shell">
-      <aside>
+      <header className="setup-bar">
         <div className="brand">
-          <span>
-            <Building2 size={24} />
-          </span>
+          <Building2 size={21} />
           BusinessOS
         </div>
-        <div className="intro">
-          <h2>
-            Hotel finances,
-            <br />
-            <em>in one place.</em>
-          </h2>
-          <p>
-            From daily activity to month-end close, keep your property’s books
-            in order.
-          </p>
-        </div>
-        <Hotel />
-      </aside>
+        {environment}
+      </header>
       <main>
         <div className="content">
-          {environment}
-          <div className="eyebrow">
-            {p ? "Settings" : "Welcome to BusinessOS"}
-          </div>
           <h1>{p ? "Edit hotel profile" : "Set up your hotel"}</h1>
           <p>
             {p
@@ -168,7 +159,7 @@ function App() {
           <form noValidate onSubmit={submit}>
             <fieldset
               disabled={busy}
-              className="min-w-0 grid grid-cols-1 sm:grid-cols-2 gap-x-5 gap-y-5"
+              className="min-w-0 grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3"
             >
               {keys.map((k) => {
                 const [label, Icon, placeholder] = fields[k];
@@ -196,7 +187,7 @@ function App() {
                       <Icon
                         size={18}
                         aria-hidden
-                        className="absolute left-3 top-4 pointer-events-none text-muted"
+                        className="absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none text-muted"
                       />
                       {k === "timezone" || k === "currency" ? (
                         <select {...props}>
@@ -235,7 +226,7 @@ function App() {
               })}
             </fieldset>
             {error && <p role="alert">{error}</p>}
-            <div className="flex gap-3 mt-8">
+            <div className="flex gap-3 mt-4">
               {p && (
                 <button
                   className="secondary"
@@ -257,6 +248,7 @@ function App() {
             </div>
           </form>
 
+          <Backups environment={data.environment} />
           <footer>
             <ShieldCheck size={16} />
             Your data stays on this device.

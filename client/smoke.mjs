@@ -60,11 +60,32 @@ try {
   await page.getByText("Incomplete setup").waitFor();
   await fits();
   await page.getByText("Edit profile").click();
+  await page.click(".backups summary");
+  await page.getByText("Back up Testing", { exact: true }).click();
+  await page.getByText("Testing backup created and verified.").waitFor();
+  await fits();
+  await page.click(".backups summary");
   await page.fill("#rooms", "41");
   await page.keyboard.press("Enter");
   await page.getByText("Incomplete setup").waitFor();
   await page.reload();
   await page.getByText("41 rooms · USD").waitFor();
+  await page.getByText("Edit profile").click();
+  await page.click(".backups summary");
+  await page.locator(".backups li button").click();
+  assert(await page.locator(".backups .restore").isDisabled());
+  await page.fill(".backups input", "Testing");
+  await fits();
+  await page.locator(".backups .restore").click();
+  await page.getByText("38 rooms · USD").waitFor();
+  await page.getByText("Edit profile").click();
+  await page.click(".backups summary");
+  await page.getByText(/Before restore/).waitFor();
+  await page.locator(".backups li button").first().click();
+  await page.fill(".backups input", "Testing");
+  await page.locator(".backups .restore").click();
+  await page.getByText("41 rooms · USD").waitFor();
+  console.log("Backup and safety restore checks passed");
   const click = (name) =>
     page.getByRole("button", { name, exact: true }).first().click();
   const submit = () =>
@@ -192,8 +213,16 @@ with sqlite3.connect(sys.argv[1]) as db:
   await page.locator(".metrics").getByText("$1,270.50").waitFor();
   await page.getByText(/Ledger .*Difference/).waitFor();
   await fits();
+  await page.screenshot({
+    path: folder + "/mobile-overview.png",
+    fullPage: true,
+  });
   await page.getByText("Review deposit").click();
   await page.getByText("Possible match", { exact: true }).waitFor();
+  await page.screenshot({
+    path: folder + "/mobile-review.png",
+    fullPage: true,
+  });
   await fits();
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.screenshot({ path: folder + "/pending.png" });

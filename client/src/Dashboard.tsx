@@ -12,23 +12,18 @@ function currentPage() {
 import { OpeningFields, money, localDay, type Opening } from "./Opening";
 import { useEffect, useState, useRef, type FormEvent } from "react";
 import {
-  ArrowDownRight,
-  ArrowUpRight,
   ArrowLeftRight,
   Archive,
   Building2,
-  ChartNoAxesCombined,
   Check,
   Circle,
   Coins,
   CreditCard,
-  FileChartColumn,
   Landmark,
   LayoutDashboard,
   Plus,
   Settings,
   ShieldCheck,
-  Users,
   Wallet,
   ChevronRight,
   ChevronLeft,
@@ -37,13 +32,11 @@ import {
   X,
   Upload,
   Clock3,
-  Sparkles,
   Bell,
   RotateCcw,
-  Hotel as HotelIcon,
 } from "lucide-react";
 import type { Profile } from "./main";
-import { Hotel } from "./Hotel";
+
 import { Input } from "./components/ui/input";
 
 const types = {
@@ -81,14 +74,12 @@ const navigation = [
   ["Dashboard", LayoutDashboard],
   ["Transactions", ArrowLeftRight],
   ["Accounts", Landmark],
-  ["Employees", Users],
-  ["Reports & Taxes", FileChartColumn],
 ] as const;
 const metrics = [
-  ["Hotel revenue", ArrowUpRight, "Awaiting PMS reports"],
-  ["Operating expenses", ArrowDownRight, "Awaiting transactions"],
-  ["Preliminary profit", ChartNoAxesCombined, "Awaiting activity"],
-  ["Cash & bank", Wallet, "Awaiting balances"],
+  ["Cash & bank", "Awaiting balances"],
+  ["Operating expenses", "Awaiting transactions"],
+  ["Hotel revenue", "Awaiting PMS reports"],
+  ["Preliminary profit", "Awaiting activity"],
 ] as const;
 const owed = (kind: Kind) => kind === "Loan" || kind === "Credit card";
 
@@ -482,14 +473,9 @@ export function Dashboard({
         </div>
         <nav aria-label="Main">
           {navigation.map(([label, Icon]) => {
-            const ready = ["Dashboard", "Accounts", "Transactions"].includes(
-              label,
-            );
             return (
               <button
                 key={label}
-                disabled={!ready}
-                title={ready ? label : "Coming soon"}
                 aria-current={page === label ? "page" : undefined}
                 onClick={() =>
                   (location.hash =
@@ -498,29 +484,22 @@ export function Dashboard({
               >
                 <Icon size={19} />
                 {label}
-                {!ready && <small>Soon</small>}
               </button>
             );
           })}
         </nav>
         <div className="tools">
-          <button disabled>
-            <Sparkles size={19} />
-            Ask AI<small>Soon</small>
-          </button>
+          {environment}
           <button onClick={edit}>
             <Settings size={19} />
             Edit profile
           </button>
         </div>
-        <Hotel />
       </div>
       <div className="body">
         <header>
           <div className="property">
-            <HotelIcon size={21} />
             <div>
-              <div>{environment}</div>
               <b>{hotel.name}</b>
               <p>{hotel.location}</p>
             </div>
@@ -535,14 +514,6 @@ export function Dashboard({
               Upload
             </button>
             <button
-              disabled
-              title="Transactions coming soon"
-              className="secondary"
-            >
-              <Plus size={16} />
-              Transaction
-            </button>
-            <button
               className="plain"
               aria-label="Needs attention"
               onClick={() => {
@@ -554,13 +525,6 @@ export function Dashboard({
               }}
             >
               <Bell size={19} />
-            </button>
-            <button
-              className="avatar"
-              onClick={edit}
-              aria-label="Hotel settings"
-            >
-              {hotel.name.slice(0, 2).toUpperCase()}
             </button>
           </div>
         </header>
@@ -582,11 +546,6 @@ export function Dashboard({
               <div className="line heading">
                 <div>
                   <h1>{overview ? "Financial overview" : "Accounts"}</h1>
-                  <p>
-                    {overview
-                      ? "Your hotel’s financial activity at a glance."
-                      : "Manage bank accounts, cards, loans and cash."}
-                  </p>
                 </div>
                 {overview ? (
                   <div className="period">
@@ -614,14 +573,9 @@ export function Dashboard({
               </div>
               {overview && (
                 <div className="metrics">
-                  {metrics.map(([label, Icon, hint]) => (
+                  {metrics.map(([label, hint]) => (
                     <section key={label}>
-                      <div className="line">
-                        {label}
-                        <span className="tile">
-                          <Icon size={19} />
-                        </span>
-                      </div>
+                      <div>{label}</div>
                       {label === "Operating expenses" && expenses.length ? (
                         <>
                           <strong className="money">
@@ -784,13 +738,15 @@ export function Dashboard({
                                 .filter(Boolean)
                                 .join(" · ")}
                             </small>
-                            <small>
-                              {r.opening
-                                ? (r.balance_minor == null
-                                    ? "Opens "
-                                    : "Verified opening · ") + r.opening.as_of
-                                : "Opening balance needed"}
-                            </small>
+                            {(!overview || !r.opening || !r.bank_snapshot) && (
+                              <small>
+                                {r.opening
+                                  ? (r.balance_minor == null
+                                      ? "Opens "
+                                      : "Verified opening · ") + r.opening.as_of
+                                  : "Opening balance needed"}
+                              </small>
+                            )}
                             {r.bank_snapshot?.issue && (
                               <small className="bank-warning">
                                 {r.bank_snapshot.issue} · Showing ledger
@@ -817,11 +773,8 @@ export function Dashboard({
                                     )}
                                 </small>
                               )}
-                            {!overview && r.kind !== "Loan" && (
-                              <small>
-                                Latest processed: {r.bank_through || "None"} ·
-                                Last reconciliation: None
-                              </small>
+                            {!overview && r.bank_through && (
+                              <small>Processed through {r.bank_through}</small>
                             )}
                           </span>
                           {r.archived ? (
@@ -849,10 +802,6 @@ export function Dashboard({
                     <div className="empty">
                       {!active.length && !archive ? (
                         <>
-                          <div className="cards">
-                            <CreditCard />
-                            <Landmark />
-                          </div>
                           <h3>
                             {rows.length
                               ? "No active accounts"
@@ -883,12 +832,13 @@ export function Dashboard({
                     <a href="#pending">
                       Review pending transactions <ArrowRight size={16} />
                     </a>
-                    <span className="badge">Incomplete setup</span>
+                    {(!active.length || verified.length !== active.length) && (
+                      <span className="badge">Incomplete setup</span>
+                    )}
                     {[
                       "Hotel profile",
                       "Financial accounts",
                       "Opening balances",
-                      "Upload documents",
                     ].map((label, i) => {
                       const complete =
                         i === 0 ||
@@ -906,27 +856,26 @@ export function Dashboard({
                           <div>
                             {label}
                             <p>
-                              {i === 0 ? (
-                                hotel.rooms + " rooms · " + hotel.currency
-                              ) : i === 1 ? (
-                                status ||
-                                (complete
-                                  ? active.length + " active"
-                                  : "Add an account to continue")
-                              ) : i === 2 ? (
-                                verified.length +
-                                " of " +
-                                active.length +
-                                " verified by " +
-                                cutoff
-                              ) : (
-                                <a href="#transactions">Import history</a>
-                              )}
+                              {i === 0
+                                ? hotel.rooms + " rooms · " + hotel.currency
+                                : i === 1
+                                  ? status ||
+                                    (complete
+                                      ? active.length + " active"
+                                      : "Add an account to continue")
+                                  : verified.length +
+                                    " of " +
+                                    active.length +
+                                    " verified by " +
+                                    cutoff}
                             </p>
                           </div>
                         </div>
                       );
                     })}
+                    <a href="#transactions">
+                      Import history <ArrowRight size={15} />
+                    </a>
                   </section>
                 )}
               </div>
