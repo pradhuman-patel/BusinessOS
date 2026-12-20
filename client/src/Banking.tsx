@@ -31,6 +31,11 @@ type Row = {
   suggestion: string;
   category: string;
   decision: string;
+  owner_id?: string;
+  owner_option?: string;
+  owner_revision?: number;
+  owner_historical?: boolean;
+  owner_suggested?: boolean;
   partner?: string;
   match_kind?: string;
   historical?: boolean;
@@ -286,6 +291,7 @@ function Rows({
       [
         r.description,
         r.posted,
+        r.owner_suggested ? r.owner_option : r.decision,
         r.suggestion,
         r.loan?.name,
         r.reference,
@@ -416,7 +422,13 @@ function Rows({
               {fmt(BigInt(r.amount))}
               {!select && <small>{flowLabel(r)}</small>}
             </span>
-            <span>{r.status}</span>
+            <span>
+              {r.owner_suggested
+                ? r.owner_option + "?"
+                : r.owner_id
+                  ? r.decision
+                  : r.status}
+            </span>
           </>
         );
         const key = r.batch + ":" + r.position;
@@ -602,7 +614,10 @@ function DepositDetails({
 }
 
 function needsReview(r: Row) {
-  return ["Pending", "Possible duplicate", "Historical review"].includes(r.status);
+  return (
+    !!r.owner_suggested ||
+    ["Pending", "Possible duplicate", "Historical review"].includes(r.status)
+  );
 }
 export async function pendingTransactions() {
   return (await api<Row[]>(""))
@@ -763,6 +778,7 @@ function Review({
     ref.current?.showModal();
   }, []);
   const fmt = money(r.currency);
+  const [owner, setOwner] = useState(false);
   const [category, pick] = useState("");
   const [match, link] = useState("");
   const candidates =
@@ -800,7 +816,12 @@ function Review({
   const [lookupFailed, setLookupFailed] = useState(false);
   const path = "/" + r.batch + "/row/" + r.position;
   useEffect(() => {
-    if (!["Pending", "Historical review"].includes(r.status) || !account?.opening || r.loan_review) return;
+    if (
+      !["Pending", "Historical review"].includes(r.status) ||
+      !account?.opening ||
+      r.loan_review
+    )
+      return;
     let active = true;
     api<Row[]>(path + "/matches")
       .then((rows) => {
@@ -816,25 +837,29 @@ function Review({
   const posted = r.status === "Posted";
   const deposit = BigInt(r.amount) > 0n;
   const decision = posted ? "Reverse" : deposit ? "Deposit clearing" : category;
-  const blocked = r.partner
-    ? "Matched with " + r.partner + ". Undo both sides from Review history."
-    : r.loan
-      ? "Automatic loan match. No ledger entry created."
-      : !account
-        ? "Account is archived or unavailable."
-        : posted
-          ? ""
-          : ["Duplicate", "Reversed"].includes(r.status)
-            ? "This row is excluded from posting."
-            : !account.opening
-              ? "Verify the account opening balance first."
-              : r.posted < account.opening.as_of
-                ? "Historical activity before your opening date. Excluded from posting."
-                : ["Payment or transfer", "Card credit"].includes(r.suggestion)
-                  ? partners.length
-                    ? ""
-                    : "No eligible payment or transfer match. Check both imports and opening dates. Unmatched items stay pending."
-                  : "";
+  const blocked = r.owner_id
+    ? "Undo this owner decision in Review history."
+    : r.partner
+      ? "Matched with " + r.partner + ". Undo both sides from Review history."
+      : r.loan
+        ? "Automatic loan match. No ledger entry created."
+        : !account
+          ? "Account is archived or unavailable."
+          : posted
+            ? ""
+            : ["Duplicate", "Reversed"].includes(r.status)
+              ? "This row is excluded from posting."
+              : !account.opening
+                ? "Verify the account opening balance first."
+                : r.posted < account.opening.as_of
+                  ? "Historical activity before your opening date. Excluded from posting."
+                  : ["Payment or transfer", "Card credit"].includes(
+                        r.suggestion,
+                      )
+                    ? partners.length
+                      ? ""
+                      : "No eligible payment or transfer match. Check both imports and opening dates. Unmatched items stay pending."
+                    : "";
   return (
     <dialog
       ref={ref}
@@ -977,7 +1002,7 @@ function Review({
           Type: r.kind,
           Reference: r.reference,
           "Source category": r.category,
-          Suggestion: r.suggestion,
+          Suggestion: r.owner_suggested ? r.owner_option : r.suggestion,
           "Statement balance": r.balance && fmt(BigInt(r.balance)),
           Status: r.status,
           "Approved as": r.decision,
@@ -995,7 +1020,7 @@ function Review({
           Could not check transfer matches. Reopen this transaction to retry.
         </p>
       )}
-      {partners.length > 0 && (
+      {!owner && partners.length > 0 && (
         <div className="comparison">
           <h3>Possible matches</h3>
           <p>
@@ -1060,14 +1085,85 @@ function Review({
                     })
                   }
                 >
-                  {selected.historical ? "Confirm historical match" : "Confirm match"}
+                  {selected.historical
+                    ? "Confirm historical match"
+                    : "Confirm match"}
                 </button>
               </div>
             </>
           )}
         </div>
       )}
-      {resolving ||
+      {r.owner_option && !selected && !resolving && !owner && (
+        <button
+          className="secondary"
+          disabled={busy}
+          onClick={() => setOwner(true)}
+        >
+          {r.owner_suggested ? "Review suggestion · " : "Classify as "}
+          {r.owner_option}
+        </button>
+      )}
+      {owner && (
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            void run(async () => {
+              await api(path + "/owner", {
+                decision: r.owner_option,
+                historical: r.owner_historical,
+                confirmed: true,
+                revision: r.owner_revision ?? 0,
+              });
+              done(
+                r.owner_option +
+                  (r.owner_historical
+                    ? " labeled. Balances unchanged."
+                    : " posted to equity."),
+              );
+            });
+          }}
+        >
+          <h3>
+            {r.owner_option} · {fmt(BigInt(r.amount))}
+          </h3>
+          <p>
+            {r.owner_historical
+              ? "Testing only. This historical label leaves all balances and totals unchanged."
+              : (deposit ? "Increase" : "Reduce") +
+                " bank cash and owner equity. Operating profit stays unchanged."}
+          </p>
+          {(partners.length > 0 || candidates.length > 0) && (
+            <p role="alert">
+              Another possible match exists. Verify the other account or
+              merchant deposit first.
+            </p>
+          )}
+          <label className="check">
+            <input type="checkbox" required />I verified this is an owner equity
+            transaction for this business, separate from transfers, card
+            payments, merchant deposits, loans and reimbursements.
+          </label>
+          {error && <p role="alert">{error}</p>}
+          <div className="actions">
+            <button
+              type="button"
+              className="secondary"
+              disabled={busy}
+              onClick={() => setOwner(false)}
+            >
+              Cancel
+            </button>
+            <button disabled={busy}>
+              {r.owner_historical
+                ? "Confirm historical label"
+                : "Confirm equity posting"}
+            </button>
+          </div>
+        </form>
+      )}
+      {owner ||
+      resolving ||
       selected ||
       (partners.length > 0 &&
         ["Payment or transfer", "Card credit"].includes(

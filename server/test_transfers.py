@@ -132,4 +132,7 @@ def test_production_rejects_historical_matches(tmp_path, monkeypatch):
     left = "/api/banking/"+ids[0]+"/row/2"
     assert all(r["status"] == "Before opening" for r in c.get("/api/banking").json())
     assert c.get(left+"/matches").json() == []
+    assert all("owner_option" not in r for r in c.get("/api/banking").json())
+    assert c.post(left+"/owner",json=dict(decision="Owner withdrawal",historical=True,
+                  confirmed=True,revision=0)).status_code == 409
     assert c.post(left+"/match", json=dict(batch=ids[1], position=2, historical=True)).status_code == 409

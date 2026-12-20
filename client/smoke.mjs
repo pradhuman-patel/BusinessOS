@@ -510,7 +510,7 @@ with sqlite3.connect(sys.argv[1]) as db:
   await submit();
   await page.locator(".entry").getByText("$100.00").waitFor();
   for (const [name, source, account, activity] of [
-    ["out.csv", "Bank", "Operating", "2026-01-02,Card payment,-25.00\n2025-12-20,Prior autopay,-35.00"],
+    ["out.csv", "Bank", "Operating", "2026-01-02,Card payment,-25.00\n2025-12-20,Prior autopay,-35.00\n2026-01-03,Owner draw,-19.00"],
     [
       "in.csv",
       "Credit card",
@@ -569,6 +569,20 @@ with sqlite3.connect(sys.argv[1]) as db:
   await click("Confirm undo");
   await page.getByText(/Historical match undone/).waitFor();
   console.log("Current and historical payment matching and undo passed");
+  await click("Pending review");
+  await page.locator(".activity-row").filter({ hasText: "Owner draw" }).click();
+  await click("Review suggestion · Owner withdrawal");
+  await click("Confirm equity posting");
+  await page.locator("dialog form input[type=checkbox]").check();
+  await fits();
+  await click("Confirm equity posting");
+  await page.getByText(/posted to equity/).waitFor();
+  await click("Review history");
+  await page.locator(".audit .activity-row").filter({ hasText: "Owner draw" }).first().click();
+  await click("Undo decision");
+  await click("Confirm undo");
+  await page.getByText(/Owner decision undone/).waitFor();
+  console.log("Owner suggestion, confirmation and undo passed");
   console.log("Monthly and yearly dashboard checks passed");
   console.log("SynXis daily report checks passed");
   console.log("Duplicate review checks passed");

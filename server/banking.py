@@ -12,6 +12,7 @@ import bank_balances
 import loans
 import review_history
 import transfers
+import owners
 from ledger import Ledger, Line, Entry, Posting, MAX_UNITS
 from openings import latest, today
 
@@ -44,7 +45,7 @@ CREATE TABLE IF NOT EXISTS bank_action(
 """
 
 
-SCHEMA += bank_balances.SCHEMA + transfers.SCHEMA
+SCHEMA += bank_balances.SCHEMA + transfers.SCHEMA + owners.SCHEMA
 
 
 class Mapping(BaseModel):
@@ -248,6 +249,7 @@ def existing(db, hotel, account=None):
         if row["status"] not in ("Duplicate", "Reversed", "Possible duplicate"):
             originals.setdefault(key, (row["batch"], row["position"]))
     transfers.attach(db, hotel, results)
+    owners.attach(db, hotel, results)
     return results
 
 
@@ -275,8 +277,9 @@ def banking(database, path, start=None):
             rows=existing(db,hotel)
             if rows:
                 loans.match(db, hotel, rows)
+                profile=db.execute("SELECT * FROM hotel WHERE id=?", (hotel,)).fetchone()
+                owners.options(db,profile,rows,start is None)
                 if start is None:
-                    profile=db.execute("SELECT * FROM hotel WHERE id=?", (hotel,)).fetchone()
                     transfers.flag_historical(db,profile,rows)
                 openings=latest(db,hotel)
                 for r in rows:
@@ -284,6 +287,19 @@ def banking(database, path, start=None):
                     if opening and r["posted"]<opening["as_of"] and r["status"]=="Pending" and not r.get("loan_review"):
                         r["status"]="Before opening"
             return rows
+
+    @router.post("/{batch}/row/{position}/owner")
+    def classify_owner(batch:str,position:int,request:owners.Confirmation):
+        with database(True) as (db,hotel):
+            _,profile=context(db,hotel,batch)
+            rows=existing(db,hotel)
+            loans.match(db,hotel,rows)
+            return owners.confirm(db,ledger,profile,rows,batch,position,request,start is None)
+
+    @router.post("/owners/{uid}/undo")
+    def undo_owner(uid:str):
+        with database(True) as (db,hotel):
+            return owners.undo(db,ledger,hotel,uid,start is None)
 
     def match_options(db,hotel,batch,position):
         _,profile=context(db,hotel,batch)
@@ -317,6 +333,8 @@ def banking(database, path, start=None):
             if not row or (row.get("original_batch"), row.get("original_position")) != (
                     review.original_batch, review.original_position):
                 raise HTTPException(409, "This pair is no longer available. Refresh activity.")
+            if row.get("owner_id"):
+                raise HTTPException(409,"Undo the owner decision first.")
             if row.get("partner"):
                 raise HTTPException(409,"Undo the transfer match first.")
             if review.revision != row["revision"]:
@@ -394,6 +412,8 @@ def post_review(db, ledger, hotel, batch, position, request):
         WHERE r.batch=? AND position=?""",(batch,position)).fetchone()
     if not result:
         raise HTTPException(404,"No processed transaction.")
+    if db.execute("SELECT 1 FROM active_owner WHERE batch=? AND position=?", (batch,position)).fetchone():
+        raise HTTPException(409,"Undo the owner decision first.")
     if db.execute("""SELECT 1 FROM current_matches WHERE hotel=? AND
             ((outgoing=? AND debit_row=?) OR (incoming=? AND credit_row=?))""",
             (hotel,batch,position,batch,position)).fetchone():

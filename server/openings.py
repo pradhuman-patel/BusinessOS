@@ -88,7 +88,21 @@ def attach(db, hotel, accounts, through, yearly=False):
         for item in posted:
             key=item["account_id"]
             expenses[key]=expenses.get(key,0)+item["units"]*(1 if item["side"]=="debit" else -1)
+    owner_totals = {}
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='active_owner'").fetchone():
+        for item in db.execute("""SELECT b.account_id, l.side, l.units FROM active_owner d
+                JOIN source_batch b ON b.id=d.batch
+                JOIN journal j ON j.hotel_id=d.hotel AND j.id=d.entry
+                JOIN journal_line l ON l.hotel_id=j.hotel_id AND l.entry_id=j.id
+                WHERE d.hotel=? AND l.code IN ('owner-contributions','owner-withdrawals')
+                AND j.effective_date BETWEEN ? AND ?""", (hotel["id"],
+                through.replace(month=1 if yearly else through.month,day=1).isoformat(),through.isoformat())):
+            key = (item["account_id"],item["side"])
+            owner_totals[key] = owner_totals.get(key,0) + item["units"]
     for row in accounts:
+        for field,side in (("withdrawals_minor","debit"),("contributions_minor","credit")):
+            value = owner_totals.get((row["id"],side))
+            row[field] = str(value) if value else None
         row["bank_through"]=dates.get(row["id"])
         row["expense_minor"]=str(expenses[row["id"]]) if row["id"] in expenses else None
         opening = openings.get(row["id"])

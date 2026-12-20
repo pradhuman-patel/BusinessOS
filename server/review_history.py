@@ -53,7 +53,7 @@ def history(db, hotel, active):
         live = current.get((row["batch"], row["position"]))
         if not live:
             item["state"] = "Source withdrawn"
-        elif live["status"] in ("Posted", "Reversed", "Matched"):
+        elif live["status"] in ("Posted", "Reversed", "Matched", "Owner posted", "Owner labeled"):
             item["state"] = live["status"]
         elif live.get("revision") != row["revision"]:
             item["state"] = "Superseded"
@@ -88,6 +88,21 @@ def history(db, hotel, active):
                 item["state"] = "Reversed"
         events.append(item)
     posted_batches = {e["batch"] for e in events if e.get("undo") == "reverse"}
+    for row in db.execute("""SELECT d.*, r.data, m.currency, u.recorded_at undone, u.reversal
+            FROM owner_decision d JOIN bank_row r USING(batch,position)
+            JOIN bank_run m USING(batch) LEFT JOIN owner_undo u ON u.decision_id=d.id
+            WHERE d.hotel=? ORDER BY d.rowid""", (hotel,)):
+        item = transaction(row, batches)
+        item.update(kind="Owner", actor="local-owner", owner_id=row["id"], historical=not row["entry"])
+        title = ("" if row["entry"] else "Historical · ") + row["decision"]
+        events.append(dict(item, title=title, entry=row["entry"],
+                           state="Reversed" if row["undone"] else "Posted" if row["entry"] else "Labeled",
+                           undo=None if row["undone"] else "owner"))
+        if row["undone"]:
+            events.append(dict(item, title=title+" undone", entry=row["reversal"],
+                               at=row["undone"], state="Reversed"))
+        else:
+            posted_batches.add(row["batch"])
     posted_batches.update(transfers.history(db, hotel, batches, events))
     for event in events:
         if event["batch"] in posted_batches and event.get("undo") == "withdraw":

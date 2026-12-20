@@ -52,6 +52,8 @@ const types = {
 type Kind = keyof typeof types;
 type Account = {
   opening?: Opening | null;
+  withdrawals_minor?: string | null;
+  contributions_minor?: string | null;
   expense_minor?: string | null;
   bank_snapshot?: {
     date: string;
@@ -440,6 +442,11 @@ export function Dashboard({
     },
   ];
   const currentCoverage = coverage.find((item) => item.name === coverageName);
+  const ownerFields = ["withdrawals_minor", "contributions_minor"] as const;
+  const ownerActivity =
+    loaded === query &&
+    !status &&
+    rows.some((a) => ownerFields.some((k) => a[k]));
   const expenses =
     loaded === query && !status
       ? rows.filter((a) => a.expense_minor != null)
@@ -737,6 +744,28 @@ export function Dashboard({
                         </section>
                       ))}
                     </div>
+                  )}
+                  {overview && ownerActivity && (
+                    <section className="coverage balance-summary">
+                      <h2>Owner equity</h2>
+                      {ownerFields.map((field) => (
+                        <div key={field}>
+                          {field === "withdrawals_minor"
+                            ? "Withdrawals"
+                            : "Contributions"}
+                          <p>
+                            {rows.some((a) => a[field])
+                              ? format(
+                                  rows.reduce(
+                                    (sum, a) => sum + BigInt(a[field] ?? "0"),
+                                    0n,
+                                  ),
+                                )
+                              : "—"}
+                          </p>
+                        </div>
+                      ))}
+                    </section>
                   )}
                   {overview && active.some((r) => displayed(r) != null) && (
                     <section className="coverage balance-summary">

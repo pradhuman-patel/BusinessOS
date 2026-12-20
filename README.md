@@ -19,6 +19,14 @@ BusinessOS runs locally for a single hotel. Owners can manage accounts, review i
 
 **Reading balances.** A CSV balance is the institution’s reported amount on the displayed date. It can differ from the ledger while transactions await review. A loan match links evidence without posting principal or interest. A merchant deposit goes to clearing. Record hotel revenue separately to avoid counting a sale twice.
 
+## Owner withdrawals and contributions
+
+In **Transactions**, open a checking or savings transaction and choose the owner classification. Outflows offer **Owner withdrawal** and inflows offer **Owner contribution**. Pending review flags explicit owner wording and recurring descriptions previously confirmed for the same account and direction. Suggestions never post automatically.
+
+Confirm only when the transaction belongs in owner equity for your business. Check possible transfers, card payments, loans, reimbursements and merchant deposits first. Current confirmations affect the bank ledger and equity once. The dashboard separates posted owner activity from operating results. In Testing, pre-opening labels have no financial effect.
+
+Use **Review history → Owner → Undo decision** to remove a label or reverse a posting on its original date. The original decision remains visible.
+
 ## Transfers and credit card payments
 
 Process both exports and verify each opening balance. In **Transactions → Pending review**, open either row and select the other side under **Possible matches**. Verify the descriptions, accounts, dates and amount before choosing **Confirm match**.
