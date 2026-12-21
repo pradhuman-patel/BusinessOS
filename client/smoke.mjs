@@ -509,8 +509,16 @@ with sqlite3.connect(sys.argv[1]) as db:
   await page.check("dialog input[type=checkbox]");
   await submit();
   await page.locator(".entry").getByText("$100.00").waitFor();
+  await click("Add account");
+  await page.fill("dialog input[name=name]", "Reserve");
+  await page.getByPlaceholder("Enter amount").fill("50");
+  await page.getByPlaceholder("Statement date or cash count reference").fill("Reserve statement");
+  await page.check("dialog input[type=checkbox]");
+  await submit();
+  await page.locator(".entry").filter({hasText:"Reserve"}).waitFor();
   for (const [name, source, account, activity] of [
-    ["out.csv", "Bank", "Operating", "2026-01-02,Card payment,-25.00\n2025-12-20,Prior autopay,-35.00\n2025-12-16,County check,-5.00\n2026-01-03,Owner draw,-19.00\n2026-01-03,Check 215,-30.00"],
+    ["reserve.csv","Bank","Reserve","2025-12-17,Deposit,70.00"],
+    ["out.csv", "Bank", "Operating", "2026-01-02,Card payment,-25.00\n2025-12-20,Prior autopay,-35.00\n2025-12-16,County check,-5.00\n2025-12-18,Check 512,-40.00\n2025-12-18,Check 513,-30.00\n2026-01-03,Owner draw,-19.00\n2026-01-03,Check 215,-30.00"],
     [
       "in.csv",
       "Credit card",
@@ -639,6 +647,21 @@ with sqlite3.connect(sys.argv[1]) as db:
   await click("Confirm undo");
   await page.getByText("Sales tax label undone.").waitFor();
   console.log("Sales tax label and undo passed");
+  await click("Activity");
+  await page.getByRole("heading", {name:"Bank & card activity"}).waitFor();
+  await page.getByLabel("Search activity").fill("Check 512");
+  await page.locator(".activity-row").filter({hasText:"Check 512"}).click();
+  await page.getByLabel("Transaction category").selectOption("Internal Transfer");
+  await page.getByText(/Combine with Check 513/).click();
+  assert.equal(await page.getByText("Confirm historical expense").count(),0);
+  await click("Confirm transfer");
+  await page.getByText(/Internal transfer matched/).waitFor();
+  await click("Review history");
+  await page.locator(".audit .activity-row").filter({hasText:"Check 512 + Check 513"}).first().click();
+  await click("Undo match");
+  await click("Confirm undo");
+  await page.getByText(/Historical match undone/).waitFor();
+  console.log("Internal Transfer category and combined checks passed");
   console.log("Checking and card expenses and preliminary profit passed");
   console.log("Monthly and yearly dashboard checks passed");
   console.log("SynXis daily report checks passed");

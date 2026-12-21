@@ -223,8 +223,8 @@ def import_routes(path, profile_store, start=None):
                 reject("Undo historical classifications in Review history first.",409)
             if db.execute("SELECT 1 FROM active_owner WHERE batch=?", (batch,)).fetchone():
                 reject("Undo owner decisions in Review history first.",409)
-            if db.execute("SELECT 1 FROM current_matches WHERE hotel=? AND (outgoing=? OR incoming=?)",
-                          (hotel,batch,batch)).fetchone():
+            if db.execute("SELECT 1 FROM matched_rows WHERE hotel=? AND batch=?",
+                          (hotel,batch)).fetchone():
                 reject("Undo the transfer match in Review history before withdrawing.",409)
             synxis.reverse(db, book, hotel, batch)
             db.execute("INSERT OR IGNORE INTO source_withdrawal(batch_id,actor,reason) VALUES (?,?,?)",

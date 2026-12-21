@@ -112,6 +112,9 @@ def suggestion(description, kind, card, units):
         return "Payment or transfer"
     if units > 0:
         return "Card credit" if card else "Deposit"
+    if not card and units < 0 and re.fullmatch(
+            r"CORP LODG CON (?:4 WEK DRF|5 MCES) DB", " ".join(description.upper().split())):
+        return "CLC Commission & Fees"
     for category, terms in {"Fees": ("FEE", "SERVICE CHARGE"), "Utilities": ("ELECTRIC","WATER","ENERGY"),
                             "Supplies": ("SUPPLIES","OFFICE DEPOT","STAPLES"),
                             "Maintenance": ("REPAIR","PLUMBING","HARDWARE")}.items():
@@ -252,6 +255,10 @@ def existing(db, hotel, account=None):
     transfers.attach(db, hotel, results)
     owners.attach(db, hotel, results)
     expenses.attach(db, hotel, results)
+    # Refresh suggestions for older imports without changing their source data.
+    for r in results:
+        if r["status"]=="Pending" and r["suggestion"]=="Uncategorized":
+            r["suggestion"]=suggestion(r["description"],r["kind"],r["source"]=="Credit card",int(r["amount"]))
     return results
 
 
@@ -332,22 +339,22 @@ def banking(database, path, start=None):
         with database(True) as (db,hotel):
             return owners.undo(db,ledger,hotel,uid,start is None)
 
-    def match_options(db,hotel,batch,position):
+    def match_options(db,hotel,batch,position,internal):
         _,profile=context(db,hotel,batch)
         rows=existing(db,hotel)
         loans.match(db,hotel,rows)
-        return profile, transfers.candidates(db,profile,rows,(batch,position),testing=start is None)
+        return profile, transfers.candidates(db,profile,rows,(batch,position),testing=start is None,internal=internal)
 
     @router.get("/{batch}/row/{position}/matches")
-    def matches(batch:str,position:int):
+    def matches(batch:str,position:int,internal:bool=False):
         with database() as (db,hotel):
-            _,(_,options)=match_options(db,hotel,batch,position)
+            _,(_,options)=match_options(db,hotel,batch,position,internal)
             return options
 
     @router.post("/{batch}/row/{position}/match")
     def match(batch:str,position:int,partner:transfers.Partner):
         with database(True) as (db,hotel):
-            profile,(selected,options)=match_options(db,hotel,batch,position)
+            profile,(selected,options)=match_options(db,hotel,batch,position,partner.internal)
             return transfers.post(db,ledger,profile,selected,options,partner)
 
     @router.post("/transfers/{uid}/undo")
@@ -449,9 +456,8 @@ def post_review(db, ledger, hotel, batch, position, request):
         raise HTTPException(409,"Undo the historical classification first.")
     if db.execute("SELECT 1 FROM active_owner WHERE batch=? AND position=?", (batch,position)).fetchone():
         raise HTTPException(409,"Undo the owner decision first.")
-    if db.execute("""SELECT 1 FROM current_matches WHERE hotel=? AND
-            ((outgoing=? AND debit_row=?) OR (incoming=? AND credit_row=?))""",
-            (hotel,batch,position,batch,position)).fetchone():
+    if db.execute("""SELECT 1 FROM matched_rows WHERE hotel=? AND batch=? AND position=?""",
+            (hotel,batch,position)).fetchone():
         raise HTTPException(409,"Undo the transfer match first.")
     row=json.loads(result["data"])
     if row["status"] == "Possible duplicate":

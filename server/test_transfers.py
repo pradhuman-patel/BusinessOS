@@ -136,3 +136,44 @@ def test_production_rejects_historical_matches(tmp_path, monkeypatch):
     assert c.post(left+"/owner",json=dict(decision="Owner withdrawal",historical=True,
                   confirmed=True,revision=0)).status_code == 409
     assert c.post(left+"/match", json=dict(batch=ids[1], position=2, historical=True)).status_code == 409
+
+
+@pytest.mark.parametrize("historical", [False,True])
+@pytest.mark.parametrize("combined", [False,True])
+def test_internal_category_for_checks(client,historical,combined):
+    bank,other = account(client),account(client,"Savings")
+    day = "02/20/2024" if historical else "03/20/2024"
+    earlier = "02/17/2024" if historical else "03/17/2024"
+    left = imported(client,bank,day+",CK # 5001,-50")
+    right = imported(client,other,earlier+",Deposit,"+("100" if combined else "50"))
+    payload = dict(internal=True,historical=historical,batch=right.split("/")[3],position=2)
+    if combined:
+        second = imported(client,bank,day+",Check 5002,-50")
+        assert client.post(left+"/match",json=payload).status_code==409
+        payload["second"]=dict(batch=second.split("/")[3],position=2)
+    assert not client.get(left+"/matches").json()
+    options = client.get(left+"/matches?internal=true").json()
+    assert len(options)==1 and options[0]["match_kind"]=="Internal transfer"
+    assert client.post(left+"/match",json=payload|dict(internal=False)).status_code==409
+    before = client.get("/api/accounts").json()
+    result = client.post(left+"/match",json=payload)
+    result.raise_for_status()
+    assert client.post(left+"/match",json=payload).status_code==409
+    rows=client.get("/api/banking").json()
+    assert all(r.get("decision")=="Internal transfer" for r in rows)
+    if combined:
+        assert client.post(second,json=dict(decision="Payroll")).status_code==409
+        withdraw=second.split("/row")[0].replace("banking","imports")+"/withdraw"
+        assert client.post(withdraw,json=dict(reason="Test")).status_code==409
+    after = client.get("/api/accounts").json()
+    if historical:
+        assert after==before
+    else:
+        amount=10000 if combined else 5000
+        assert {r["id"]:int(r["balance_minor"]) for r in after}=={bank:12345-amount,other:12345+amount}
+    assert all(r["expense_minor"] is None for r in after)
+    event, = [e for e in client.get("/api/banking/history").json() if e["kind"]=="Transfer"]
+    assert int(event["amount"])==(-10000 if combined else -5000)
+    client.post("/api/banking/transfers/"+result.json()["id"]+"/undo").raise_for_status()
+    assert client.get("/api/accounts").json()==before
+    assert len(client.get(left+"/matches?internal=true").json())==1

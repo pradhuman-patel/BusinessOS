@@ -113,3 +113,26 @@ def test_sales_tax_not_expense(client,tax):
     assert snapshot()==before
     card=imported(client,account(client,"Credit card"),"03/02/2024,Store,-50",True)
     assert client.post(card,json=dict(decision=tax)).status_code==409
+
+
+@pytest.mark.parametrize("text", ["CORP LODG CON 4 WEK DRF DB", "corp lodg con 5  mces db"])
+def test_clc_suggestion_and_historical_review(client, text):
+    from banking import suggestion
+    category = "CLC Commission & Fees"
+    assert category in client.get("/api/banking/expense-categories").json()
+    assert suggestion(text,"",False,100) == "Deposit"
+    assert suggestion(text,"",True,-100) != category
+    assert suggestion(text+" REVERSAL","",False,-100) != category
+    assert suggestion(text,"TRANSFER",False,-100) != category
+    url = imported(client,account(client),"02/20/2024,"+text+",-12.50")
+    row, = client.get("/api/banking").json()
+    assert row["suggestion"]==category and not row["decision"]
+    balances = client.get("/api/accounts").json()
+    body = dict(category=category,revision=0)
+    result=client.post(url+"/historical-expense",json=body)
+    result.raise_for_status()
+    assert client.post(url+"/historical-expense",json=body).status_code==409
+    assert client.get("/api/accounts").json()==balances
+    assert client.get(RESULT+"&yearly=true").json()["preview"]["expenses"]=="1250"
+    client.post("/api/banking/historical-expenses/"+result.json()["id"]+"/undo").raise_for_status()
+    assert client.get(RESULT+"&yearly=true").json()["preview"] is None

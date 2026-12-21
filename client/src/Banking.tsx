@@ -42,6 +42,7 @@ type Row = {
   owner_suggested?: boolean;
   partner?: string;
   match_kind?: string;
+  second?: Row;
   historical?: boolean;
 };
 type Result = {
@@ -444,7 +445,7 @@ function Rows({
             <span>
               {r.owner_suggested
                 ? r.owner_option + "?"
-                : r.owner_id
+                : r.owner_id || r.expense_id
                   ? r.decision
                   : r.status}
             </span>
@@ -802,7 +803,9 @@ function Review({
   }, []);
   const fmt = money(r.currency);
   const [owner, setOwner] = useState(false);
-  const [category, pick] = useState("");
+  const [category, pick] = useState(
+    r.suggestion === "CLC Commission & Fees" && !r.decision ? r.suggestion : "",
+  );
   const [categories, setCategories] = useState<string[]>([]);
   const [taxes, setTaxes] = useState<string[]>([]);
   const tax = taxes.includes(category);
@@ -850,31 +853,46 @@ function Review({
       );
     });
   }
+  const internal = category === "Internal Transfer";
+  const [checkingMatches, checking] = useState(false);
   const [partners, setPartners] = useState<Row[]>([]);
   const [selected, setSelected] = useState<Row>();
   const [lookupFailed, setLookupFailed] = useState(false);
   const path = "/" + r.batch + "/row/" + r.position;
   useEffect(() => {
     if (
-      !["Pending", "Historical review"].includes(r.status) ||
+      (!internal && !["Pending", "Historical review"].includes(r.status)) ||
       !account?.opening ||
       r.loan_review
     )
       return;
     let active = true;
-    api<Row[]>(path + "/matches")
+    checking(true);
+    setLookupFailed(false);
+    api<Row[]>(path + "/matches" + (internal ? "?internal=true" : ""))
       .then((rows) => {
         if (active) setPartners(rows);
       })
       .catch(() => {
         if (active) setLookupFailed(true);
+      })
+      .finally(() => {
+        if (active) checking(false);
       });
     return () => {
       active = false;
     };
-  }, [path, r.status, r.loan_review, account?.opening]);
+  }, [path, r.status, r.loan_review, account?.opening, internal]);
   const posted = r.status === "Posted";
   const deposit = BigInt(r.amount) > 0n;
+  const canTransfer =
+    r.source === "Bank" &&
+    !deposit &&
+    !!account?.opening &&
+    !r.loan_review &&
+    (r.status === "Pending" ||
+      r.status === "Historical review" ||
+      (r.status === "Before opening" && !!r.owner_historical));
   const decision = posted ? "Reverse" : deposit ? "Deposit clearing" : category;
   const blocked = r.expense_id
     ? "Undo this historical classification in Review history."
@@ -1060,6 +1078,51 @@ function Review({
           ) : null,
         )}
       </dl>
+      {!owner &&
+        !posted &&
+        !deposit &&
+        !resolving &&
+        (canTransfer || !blocked) && (
+          <label>
+            Transaction category
+            <select
+              disabled={busy}
+              value={category}
+              onChange={(e) => {
+                setSelected(undefined);
+                if (internal !== (e.target.value === "Internal Transfer"))
+                  setPartners([]);
+                pick(e.target.value);
+              }}
+            >
+              <option value="">Choose category</option>
+              {canTransfer && (
+                <option value="Internal Transfer">Internal Transfer</option>
+              )}
+              {!blocked && taxes.length > 0 && (
+                <optgroup label="Sales tax remittances">
+                  {taxes.map((t) => (
+                    <option key={t}>{t}</option>
+                  ))}
+                </optgroup>
+              )}
+              {!blocked && (
+                <optgroup label="Operating expenses">
+                  {categories.map((c) => (
+                    <option key={c}>{c}</option>
+                  ))}
+                </optgroup>
+              )}
+            </select>
+          </label>
+        )}
+      {internal && checkingMatches && <p role="status">Checking deposits…</p>}
+      {internal && !checkingMatches && !lookupFailed && !partners.length && (
+        <p role="status">
+          No matching deposit found in another account within seven days. Import
+          the receiving account activity first. Nothing has been saved.
+        </p>
+      )}
       {lookupFailed && (
         <p role="alert">
           Could not check transfer matches. Reopen this transaction to retry.
@@ -1067,7 +1130,9 @@ function Review({
       )}
       {!owner && partners.length > 0 && (
         <div className="comparison">
-          <h3>Possible matches</h3>
+          <h3>
+            {internal ? "Select the matching deposit" : "Possible matches"}
+          </h3>
           <p>
             {partners[0].historical
               ? "Testing only. Both transactions predate their opening balances. Matching only links the records."
@@ -1077,7 +1142,12 @@ function Review({
             <button
               type="button"
               className="entry"
-              key={other.batch + ":" + other.position}
+              key={[
+                other.batch,
+                other.position,
+                other.second?.batch,
+                other.second?.position,
+              ].join(":")}
               disabled={busy}
               aria-pressed={other === selected}
               onClick={() =>
@@ -1086,6 +1156,12 @@ function Review({
             >
               <span className="grow">
                 {other.match_kind} · {other.account_name}
+                {other.second && (
+                  <small>
+                    Combine with {other.second.description} ·{" "}
+                    {fmt(BigInt(other.second.amount))} · {other.second.posted}
+                  </small>
+                )}
                 <small>
                   {other.posted} · {other.description}
                 </small>
@@ -1122,6 +1198,13 @@ function Review({
                         batch: selected.batch,
                         position: selected.position,
                         historical: selected.historical,
+                        internal,
+                        second: selected.second
+                          ? {
+                              batch: selected.second.batch,
+                              position: selected.second.position,
+                            }
+                          : undefined,
                       });
                       done(
                         selected.match_kind +
@@ -1130,16 +1213,18 @@ function Review({
                     })
                   }
                 >
-                  {selected.historical
-                    ? "Confirm historical match"
-                    : "Confirm match"}
+                  {internal
+                    ? "Confirm transfer"
+                    : selected.historical
+                      ? "Confirm historical match"
+                      : "Confirm match"}
                 </button>
               </div>
             </>
           )}
         </div>
       )}
-      {r.owner_option && !selected && !resolving && !owner && (
+      {!internal && r.owner_option && !selected && !resolving && !owner && (
         <button
           className="secondary"
           disabled={busy}
@@ -1207,7 +1292,8 @@ function Review({
           </div>
         </form>
       )}
-      {owner ||
+      {internal ||
+      owner ||
       resolving ||
       selected ||
       (partners.length > 0 &&
@@ -1279,28 +1365,6 @@ function Review({
                 </p>
               ) : (
                 <>
-                  <label>
-                    Transaction category
-                    <select
-                      required
-                      value={category}
-                      onChange={(e) => pick(e.target.value)}
-                    >
-                      <option value="">Choose category</option>
-                      {taxes.length > 0 && (
-                        <optgroup label="Sales tax remittances">
-                          {taxes.map((t) => (
-                            <option key={t}>{t}</option>
-                          ))}
-                        </optgroup>
-                      )}
-                      <optgroup label="Operating expenses">
-                        {categories.map((c) => (
-                          <option key={c}>{c}</option>
-                        ))}
-                      </optgroup>
-                    </select>
-                  </label>
                   {categoryError && (
                     <p role="alert">
                       Categories unavailable. Reopen this transaction to retry.

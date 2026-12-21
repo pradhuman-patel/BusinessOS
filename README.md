@@ -43,7 +43,11 @@ Use **Review history → Owner → Undo decision** to remove a label or reverse 
 
 Process both exports and verify each opening balance. In **Transactions → Pending review**, open either row and select the other side under **Possible matches**. Verify the descriptions, accounts, dates and amount before choosing **Confirm match**.
 
-BusinessOS checks for opposite amounts in the same currency on different accounts within seven calendar days. Bank transfers need transfer wording on either side. Card payments need payment wording on the card credit. Resolve duplicate and loan questions first. Missing or ambiguous matches require review.
+BusinessOS checks for opposite amounts in the same currency on different accounts within seven calendar days. Automatic transfer suggestions look for transfer wording on either side.
+
+For checks or other bank withdrawals, choose **Transaction category → Internal Transfer** to find deposits even when the description lacks transfer wording. Select the destination deposit and verify both accounts before choosing **Confirm transfer**. Two numbered checks from the same account posted on the same day can match a single deposit for their combined amount. If no deposit matches, the withdrawal remains unclassified. Confirmed transfers stay out of revenue and operating expenses.
+
+Card payments need payment wording on the card credit. Resolve duplicate and loan questions first. Missing or ambiguous matches require review.
 
 In **Testing** only, Pending review shows **Historical review** when both sides predate their respective opening balances. **Confirm historical match** links the records without posting. Undo the link in Review history. Neither action changes balances or financial totals. Pairs that cross the opening boundary are excluded.
 
