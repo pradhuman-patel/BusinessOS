@@ -130,9 +130,11 @@ function Undo({
         </p>
         <p>
           {e.undo === "expense"
-            ? e.kind === "Sales tax"
-              ? "Remove this historical sales tax label. Balances and profit stay unchanged."
-              : "Remove this cost from the Testing estimate. Balances stay unchanged."
+            ? e.kind === "FF&E"
+              ? "Remove this equipment label. Balances and profit stay unchanged."
+              : e.kind === "Sales tax"
+                ? "Remove this historical sales tax label. Balances and profit stay unchanged."
+                : "Remove this cost from the Testing estimate. Balances stay unchanged."
             : e.undo === "owner"
               ? e.historical
                 ? "Remove this label without changing balances."
@@ -365,6 +367,7 @@ export function ReviewHistory({
           <option>Owner</option>
           <option>Historical expense</option>
           <option>Sales tax</option>
+          <option>FF&amp;E</option>
           <option>Import</option>
         </select>
       </div>
@@ -433,9 +436,11 @@ export function ReviewHistory({
           done={() => {
             tell(
               selected.undo === "expense"
-                ? selected.kind === "Sales tax"
-                  ? "Sales tax label undone."
-                  : "Historical expense undone."
+                ? selected.kind === "FF&E"
+                  ? "Equipment label undone."
+                  : selected.kind === "Sales tax"
+                    ? "Sales tax label undone."
+                    : "Historical expense undone."
                 : selected.undo === "owner"
                   ? "Owner decision undone."
                   : selected.undo === "unmatch"

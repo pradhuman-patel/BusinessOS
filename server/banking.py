@@ -301,6 +301,10 @@ def banking(database, path, start=None):
                         r["status"]="Before opening"
             return rows
 
+    @router.get("/equipment-categories")
+    def equipment_categories():
+        return expenses.EQUIPMENT
+
     @router.get("/sales-tax-categories")
     def sales_tax_categories():
         return expenses.TAXES
@@ -441,7 +445,7 @@ def banking(database, path, start=None):
 
 
 class Approval(BaseModel):
-    decision: expenses.Category | expenses.SalesTax | Literal["Deposit clearing","Reverse"]
+    decision: expenses.Category | expenses.Equipment | expenses.SalesTax | Literal["Deposit clearing","Reverse"]
     distinct: bool = False
     pending_id: str | None = None
 
@@ -507,7 +511,10 @@ def post_review(db, ledger, hotel, batch, position, request):
                 raise HTTPException(409,"Pending deposit does not match this bank credit.")
             db.execute("INSERT INTO merchant_link(pending_id,batch,position) VALUES(?,?,?)",
                        (request.pending_id,batch,position))
-        if decision in expenses.TAXES:
+        if decision in expenses.EQUIPMENT:
+            contra = "equipment:"+decision
+            ledger.register_in(db,hotel,contra,"asset")
+        elif decision in expenses.TAXES:
             if source["source"] != "Bank":
                 raise HTTPException(409,"Select a bank withdrawal for a sales tax remittance.")
             # SynXis records collected tax in one shared payable. The decision identifies jurisdiction.

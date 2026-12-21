@@ -5,7 +5,7 @@ from typing import Literal, get_args
 from uuid import uuid4
 
 from fastapi import HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, StrictBool
 
 from openings import latest, today
 from transfers import kind
@@ -21,6 +21,12 @@ Category = Literal[
 CATEGORIES = get_args(Category)
 SalesTax = Literal["City Sales Tax", "State Sales Tax"]
 TAXES = get_args(SalesTax)
+Equipment = Literal[
+    "FF&E · Guest Room Appliances", "FF&E · Telephone Equipment", "FF&E · Televisions",
+    "FF&E · Refrigerators", "FF&E · Furniture", "FF&E · HVAC Equipment",
+    "FF&E · Laundry Equipment",
+]
+EQUIPMENT = get_args(Equipment)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS historical_expense(
@@ -62,26 +68,33 @@ def attach(db, hotel, rows):
         if r:
             r["expense_revision"] = r.get("expense_revision",0)+1
             if not item["label"]:
-                status = "Historical tax" if item["category"] in TAXES else "Historical expense"
+                status = "Historical FF&E" if item["category"] in EQUIPMENT else "Historical tax" if item["category"] in TAXES else "Historical expense"
                 r.update(status=status, decision=item["category"], expense_id=item["id"])
 
 
 class Label(BaseModel):
-    category: Category | SalesTax
+    category: Category | Equipment | SalesTax | Literal["Inventory & merchandise", "Employee insurance", "Computer supplies", "Licenses & permits"]
     revision: int
+    confirmed_insurance_sale: StrictBool = False
 
 
-def eligible(r, opening, profile):
+def eligible(r, opening, profile, *, insurance_sale=False):
     return (opening and r["status"]=="Pending" and not r.get("loan_review")
             and r["posted"] < opening["as_of"] and r["posted"] <= today(profile).isoformat()
-            and int(r["amount"]) < 0 and r["currency"]==profile["currency"] and not protected(r))
+            and int(r["amount"]) < 0 and r["currency"]==profile["currency"] and (not protected(r) or insurance_sale))
 
 
 def label(db, profile, row, request):
     opening = latest(db,profile["id"]).get(row["account_id"])
     if request.category in TAXES and row["source"] != "Bank":
         raise HTTPException(409,"Select a bank withdrawal for a sales tax remittance.")
-    if not eligible(row,opening,profile) or request.revision != row.get("expense_revision",0):
+    # Only historical Testing labels can use this explicit card-sale confirmation.
+    insurance_sale = (request.confirmed_insurance_sale and request.category == "Employee insurance"
+                      and row["source"] == "Credit card" and row["kind"] == "Sale"
+                      and row["suggestion"] == "Uncategorized"
+                      and not row.get("possible_card_payment")
+                      and re.fullmatch(r"CC PYMT [A-Z0-9]+", row["description"], re.I) is not None)
+    if not eligible(row,opening,profile,insurance_sale=insurance_sale) or request.revision != row.get("expense_revision",0):
         raise HTTPException(409,"This transaction is no longer available for historical classification.")
     uid = str(uuid4())
     db.execute("INSERT INTO historical_expense(id,batch,position,category) VALUES (?,?,?,?)",
@@ -128,7 +141,7 @@ def period(db, hotel, through, yearly, daily, testing):
             JOIN source_batch b ON b.id=e.batch
             WHERE b.hotel_id=? AND json_extract(r.data,'$.posted') BETWEEN ? AND ?""",
             (hotel,start,cutoff)).fetchall()
-        labels = [r for r in labels if r["category"] not in TAXES]
+        labels = [r for r in labels if r["category"] not in TAXES + EQUIPMENT]
         if labels:
             for r in labels:
                 preview[r["source"],r["category"]] -= int(r["amount"])

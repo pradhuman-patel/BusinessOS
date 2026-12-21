@@ -64,3 +64,17 @@ def test_recurring_suggestions_and_matches(client):
     other = imported(client,account(client),"03/03/2024,Transfer received,50")
     client.post(url+"/match",json=dict(batch=other.split("/")[3],position=2)).raise_for_status()
     assert client.post(url+"/owner",json=confirm(revision=1)).status_code==409
+
+
+def test_owner_historical_card_sale_only(client):
+    from test_banking import batch, process
+    card = account(client,"Credit card")
+    url = batch(client,card,b"Date,Description,Amount,Type\n02/20/2024,Personal,-12,Sale\n02/21/2024,Return,12,Return",True)
+    process(client,url)
+    before = client.get("/api/accounts").json()
+    assert client.post(url+"/row/3/owner",json=confirm(historical=True)).status_code==409
+    assert client.post(url+"/row/2/owner",json=confirm()).status_code==409
+    saved=client.post(url+"/row/2/owner",json=confirm(historical=True))
+    saved.raise_for_status()
+    assert client.get("/api/accounts").json()==before
+    client.post("/api/banking/owners/"+saved.json()["id"]+"/undo").raise_for_status()

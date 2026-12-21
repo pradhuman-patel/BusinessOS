@@ -636,6 +636,9 @@ with sqlite3.connect(sys.argv[1]) as db:
   await page.getByRole("heading", {name:"Bank & card activity"}).waitFor();
   await page.getByLabel("Search activity").fill("County check");
   await page.locator(".activity-row").filter({hasText:"County check"}).click();
+  await page.getByLabel("Transaction category").selectOption("FF&E · Telephone Equipment");
+  await page.getByText("Confirm historical equipment").waitFor();
+  await page.getByLabel("Transaction category").selectOption("FF&E · Guest Room Appliances");
   await page.getByLabel("Transaction category").selectOption("State Sales Tax");
   await page.getByLabel("Transaction category").selectOption("City Sales Tax");
   await page.locator("dialog form input[type=checkbox]").check();

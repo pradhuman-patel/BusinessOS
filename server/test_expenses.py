@@ -136,3 +136,49 @@ def test_clc_suggestion_and_historical_review(client, text):
     assert client.get(RESULT+"&yearly=true").json()["preview"]["expenses"]=="1250"
     client.post("/api/banking/historical-expenses/"+result.json()["id"]+"/undo").raise_for_status()
     assert client.get(RESULT+"&yearly=true").json()["preview"] is None
+
+
+def test_historical_insurance_sale_requires_confirmation(client):
+    from test_banking import batch, process
+    card = account(client, "Credit card")
+    url = batch(client,card,b"Date,Description,Amount,Type\n02/20/2024,CC PYMT DEMO,-12,Sale\n02/21/2024,CC PYMT DEMO,12,Payment",True)
+    process(client,url)
+    body = dict(category="Employee insurance",revision=0)
+    sale = url+"/row/2/historical-expense"
+    assert client.post(sale,json=body).status_code==409
+    body["confirmed_insurance_sale"]=True
+    assert client.post(sale,json=body|dict(category="Inventory & merchandise")).status_code==409
+    assert client.post(url+"/row/3/historical-expense",json=body).status_code==409
+    client.post(sale,json=body).raise_for_status()
+    assert client.post(sale,json=body).status_code==409
+
+
+@pytest.mark.parametrize("category", ["FF&E · Telephone Equipment", "FF&E · Guest Room Appliances"])
+def test_equipment_excludes_operating_cost(client, category):
+    from datetime import date
+    card = account(client,"Credit card")
+    old = imported(client,card,"02/20/2024,Equipment,-25",True)
+    new = imported(client,card,"03/02/2024,Equipment,-25",True)
+    options = client.get("/api/banking/equipment-categories").json()
+    assert category in options and len(set(options))==7
+    def report():
+        return client.get(RESULT+"&yearly=true").json()
+    before = report()
+    balances = client.get("/api/accounts").json()
+    url = old+"/historical-expense"
+    body = dict(category=category,revision=0)
+    saved = client.post(url,json=body)
+    saved.raise_for_status()
+    assert client.post(url,json=body).status_code==409
+    assert client.get("/api/accounts").json()==balances and report()==before
+    event, = [e for e in client.get("/api/banking/history").json() if e["kind"]=="FF&E"]
+    assert event["undo"]=="expense" and event["title"]=="Historical · "+category
+    client.post("/api/banking/historical-expenses/"+saved.json()["id"]+"/undo").raise_for_status()
+    assert report()==before
+    client.post(new,json=dict(decision=category)).raise_for_status()
+    hotel=client.get("/api/setup").json()["profile"]["id"]
+    movement=client.app.state.ledger.movement(hotel,date(2024,3,31))["minor_units"]
+    assert movement["equipment:"+category]==2500 and movement["financial:"+card]==14845
+    assert report()==before
+    client.post(new,json=dict(decision="Reverse")).raise_for_status()
+    assert client.get("/api/accounts").json()==balances

@@ -809,6 +809,14 @@ function Review({
   const [categories, setCategories] = useState<string[]>([]);
   const [taxes, setTaxes] = useState<string[]>([]);
   const tax = taxes.includes(category);
+  const [equipment, setEquipment] = useState<string[]>([]);
+  const asset = equipment.includes(category);
+  useEffect(() => {
+    if (BigInt(r.amount) < 0n && !r.expense_blocked)
+      api<string[]>("/equipment-categories")
+        .then(setEquipment)
+        .catch(() => setCategoryError(true));
+  }, [r.amount, r.expense_blocked]);
   const [categoryError, setCategoryError] = useState(false);
   useEffect(() => {
     if (BigInt(r.amount) < 0n && !r.expense_blocked)
@@ -1099,6 +1107,15 @@ function Review({
               {canTransfer && (
                 <option value="Internal Transfer">Internal Transfer</option>
               )}
+              {!blocked && equipment.length > 0 && (
+                <optgroup label="FF&E — Furniture, Fixtures & Equipment">
+                  {equipment.map((item) => (
+                    <option key={item} value={item}>
+                      {item.replace("FF&E · ", "")}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
               {!blocked && taxes.length > 0 && (
                 <optgroup label="Sales tax remittances">
                   {taxes.map((t) => (
@@ -1312,7 +1329,7 @@ function Review({
                   revision: r.expense_revision ?? 0,
                 });
                 done(
-                  tax
+                  tax || asset
                     ? category + " saved. Balances and profit unchanged."
                     : "Historical expense saved to the Testing estimate. Balances unchanged.",
                 );
@@ -1376,7 +1393,13 @@ function Review({
                       payments and wages already recorded elsewhere.
                     </p>
                   )}
-                  {tax ? (
+                  {asset ? (
+                    <p>
+                      {r.expense_label
+                        ? "Testing only. This equipment label leaves balances and profit unchanged."
+                        : "Record a fixed asset. This purchase will not count as an operating expense. Depreciation is not calculated."}
+                    </p>
+                  ) : tax ? (
                     <p>
                       {r.expense_label
                         ? "Testing only. This label leaves balances, operating expenses and profit unchanged."
@@ -1400,12 +1423,14 @@ function Review({
               )}
               <label className="check">
                 <input key={category} type="checkbox" required />I verified this{" "}
-                {tax
-                  ? "is a remittance of collected sales tax."
-                  : r.expense_label
-                    ? "is a hotel expense for the Testing estimate."
-                    : (deposit ? "deposit" : "expense") +
-                      " is separate from the opening balance."}{" "}
+                {asset
+                  ? "is a hotel equipment purchase."
+                  : tax
+                    ? "is a remittance of collected sales tax."
+                    : r.expense_label
+                      ? "is a hotel expense for the Testing estimate."
+                      : (deposit ? "deposit" : "expense") +
+                        " is separate from the opening balance."}{" "}
                 This excludes transfers, owner activity, loan principal and card
                 payments.
               </label>
@@ -1416,9 +1441,11 @@ function Review({
             {posted
               ? "Confirm reversal"
               : r.expense_label
-                ? tax
-                  ? "Confirm historical tax"
-                  : "Confirm historical expense"
+                ? asset
+                  ? "Confirm historical equipment"
+                  : tax
+                    ? "Confirm historical tax"
+                    : "Confirm historical expense"
                 : "Approve and post"}
           </button>
         </form>

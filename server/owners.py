@@ -56,18 +56,25 @@ def options(db, profile, rows, testing):
     openings = latest(db, profile["id"])
     learned = {signature(r) for r in rows if r.get("owner_id")}
     cutoff = today(profile).isoformat()
-    active = {r["id"] for r in db.execute("""SELECT * FROM account_revision a
-        WHERE hotel_id=? AND archived=0 AND kind IN ('Checking','Savings')
+    active = {r["id"]:r["kind"] for r in db.execute("""SELECT * FROM account_revision a
+        WHERE hotel_id=? AND archived=0 AND kind IN ('Checking','Savings','Credit card')
         AND version=(SELECT max(version) FROM account_revision
         WHERE hotel_id=a.hotel_id AND id=a.id)""", (profile["id"],))}
     for r in rows:
         account = r["account_id"]
-        if (r["status"] != "Pending" or r.get("loan_review") or r["source"] != "Bank"
+        if (r["status"] != "Pending" or r.get("loan_review")
                 or account not in openings or account not in active or r["posted"] > cutoff
                 or r["currency"] != profile["currency"] or not int(r["amount"])):
             continue
         historical = r["posted"] < openings[account]["as_of"]
         if historical and not testing:
+            continue
+        if r["source"] == "Credit card":
+            if (testing and historical and active[account]=="Credit card" and
+                    r["kind"]=="Sale" and int(r["amount"])<0):
+                r.update(owner_option="Owner withdrawal", owner_historical=True)
+            continue
+        if r["source"] != "Bank" or active[account]=="Credit card":
             continue
         credit = int(r["amount"]) > 0
         label = "Owner contribution" if credit else "Owner withdrawal"

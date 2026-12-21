@@ -1,7 +1,7 @@
 """Read the original review records, even after a withdrawal or reversal."""
 import json
 import transfers
-from expenses import TAXES
+from expenses import TAXES, EQUIPMENT
 
 
 def history(db, hotel, active):
@@ -54,7 +54,7 @@ def history(db, hotel, active):
         live = current.get((row["batch"], row["position"]))
         if not live:
             item["state"] = "Source withdrawn"
-        elif live["status"] in ("Posted", "Reversed", "Matched", "Owner posted", "Owner labeled", "Historical expense", "Historical tax"):
+        elif live["status"] in ("Posted", "Reversed", "Matched", "Owner posted", "Owner labeled", "Historical expense", "Historical tax", "Historical FF&E"):
             item["state"] = live["status"]
         elif live.get("revision") != row["revision"]:
             item["state"] = "Superseded"
@@ -78,7 +78,7 @@ def history(db, hotel, active):
         reversal = row["decision"] == "Reverse"
         linked = bool(row["pending_id"])
         live = current.get((row["batch"], row["position"]))
-        item.update(kind="Sales tax" if row["decision"] in TAXES else "Posting", actor=row["actor"], entry=row["entry"], linked=linked)
+        item.update(kind="FF&E" if row["decision"] in EQUIPMENT else "Sales tax" if row["decision"] in TAXES else "Posting", actor=row["actor"], entry=row["entry"], linked=linked)
         if reversal:
             item.update(title="Posting reversed", state="Reversed")
         else:
@@ -109,7 +109,7 @@ def history(db, hotel, active):
             JOIN bank_run m USING(batch) JOIN source_batch b ON b.id=e.batch
             LEFT JOIN expense_undo u ON u.label=e.id WHERE b.hotel_id=? ORDER BY e.rowid""",(hotel,)):
         item = transaction(row,batches)
-        item.update(kind="Sales tax" if row["category"] in TAXES else "Historical expense", actor="local-owner", expense_id=row["id"], historical=True)
+        item.update(kind="FF&E" if row["category"] in EQUIPMENT else "Sales tax" if row["category"] in TAXES else "Historical expense", actor="local-owner", expense_id=row["id"], historical=True)
         title = "Historical · "+row["category"]
         events.append(dict(item,title=title,state="Reversed" if row["undone"] else "Labeled",
                            undo=None if row["undone"] else "expense"))
