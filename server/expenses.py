@@ -103,6 +103,10 @@ def label(db, profile, row, request):
 
 
 def undo(db, hotel, uid):
+    from refunds import guard
+    source=db.execute("SELECT batch,position FROM active_expense WHERE id=?",(uid,)).fetchone()
+    if source:
+        guard(db,*source)
     if not db.execute("""SELECT 1 FROM active_expense e JOIN source_batch b ON b.id=e.batch
             WHERE e.id=? AND b.hotel_id=?""",(uid,hotel)).fetchone():
         raise HTTPException(409,"This historical label is no longer active.")
@@ -127,11 +131,23 @@ def period(db, hotel, through, yearly, daily, testing):
         if r["effective_date"] <= cutoff:
             preview[key] += amount
 
+    historical_returns=False
+    for r in db.execute("""SELECT f.category,f.entry,json_extract(r.data,'$.posted') day,
+            json_extract(r.data,'$.amount') amount FROM active_refund f JOIN bank_row r USING(batch,position)
+            WHERE f.hotel=? AND f.mode!='Cashback' AND json_extract(r.data,'$.posted') BETWEEN ? AND ?""",
+            (hotel,start,end)):
+        key=("Credit card",r["category"])
+        if r["entry"]:
+            posted[key]-=int(r["amount"])
+        if testing and r["day"]<=cutoff:
+            preview[key]-=int(r["amount"])
+            historical_returns |= not r["entry"]
+
     def result(values, revenue):
         items = [dict(source=k[0],category=k[1],minor=str(v)) for k,v in sorted(values.items()) if v]
         total = sum(values.values())
-        return dict(items=items, expenses=str(total) if items else None, revenue=revenue,
-                    profit=str(int(revenue)-total) if revenue is not None and items else None)
+        return dict(items=items, expenses=str(total) if values else None, revenue=revenue,
+                    profit=str(int(revenue)-total) if revenue is not None and values else None)
 
     report = result(posted, daily["net"] if daily else None)
     report.update(days=daily["days"] if daily else 0, preview=None)
@@ -142,7 +158,7 @@ def period(db, hotel, through, yearly, daily, testing):
             WHERE b.hotel_id=? AND json_extract(r.data,'$.posted') BETWEEN ? AND ?""",
             (hotel,start,cutoff)).fetchall()
         labels = [r for r in labels if r["category"] not in TAXES + EQUIPMENT]
-        if labels:
+        if labels or historical_returns:
             for r in labels:
                 preview[r["source"],r["category"]] -= int(r["amount"])
             revenue = daily["ytd" if yearly else "mtd"]["net"] if daily else None

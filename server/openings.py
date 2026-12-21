@@ -88,6 +88,13 @@ def attach(db, hotel, accounts, through, yearly=False):
         for item in posted:
             key=item["account_id"]
             expenses[key]=expenses.get(key,0)+item["units"]*(1 if item["side"]=="debit" else -1)
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='active_refund'").fetchone():
+        for item in db.execute("""SELECT b.account_id,json_extract(r.data,'$.amount') amount
+                FROM active_refund f JOIN bank_row r USING(batch,position) JOIN source_batch b ON b.id=f.batch
+                WHERE f.hotel=? AND f.entry IS NOT NULL AND json_extract(r.data,'$.posted') BETWEEN ? AND ?""",
+                (hotel["id"],through.replace(month=1 if yearly else through.month,day=1).isoformat(),through.isoformat())):
+            key=item["account_id"]
+            expenses[key]=expenses.get(key,0)-int(item["amount"])
     owner_totals = {}
     if db.execute("SELECT 1 FROM sqlite_master WHERE name='active_owner'").fetchone():
         for item in db.execute("""SELECT b.account_id, l.side, l.units FROM active_owner d

@@ -117,6 +117,24 @@ def history(db, hotel, active):
             events.append(dict(item,title=title+" undone",at=row["undone"],state="Reversed"))
         else:
             posted_batches.add(row["batch"])
+    for row in db.execute("""SELECT f.*,r.data,m.currency,u.recorded_at undone,u.reversal,s.data sale
+        FROM card_refund f JOIN bank_row r USING(batch,position) JOIN bank_run m USING(batch)
+        LEFT JOIN refund_undo u ON u.refund=f.id
+        LEFT JOIN bank_row s ON s.batch=f.purchase AND s.position=f.sale_row
+        WHERE f.hotel=? ORDER BY f.rowid""",(hotel,)):
+        item=transaction(row,batches)
+        item.update(kind="Card credit",actor="local-owner",refund_id=row["id"],historical=not row["entry"])
+        title=row["mode"] if row["mode"]=="Cashback" else row["mode"]+" · "+row["category"]
+        if row["sale"]:
+            sale=json.loads(row["sale"])
+            item.update(original_file=batches[row["purchase"]]["filename"],original_position=row["sale_row"],
+                        original_description=sale["description"],original_occurred=sale["posted"])
+        events.append(dict(item,title=title,state="Reversed" if row["undone"] else "Confirmed",
+                           entry=row["entry"],undo=None if row["undone"] else "refund"))
+        if row["undone"]:
+            events.append(dict(item,title=title+" undone",state="Reversed",entry=row["reversal"],at=row["undone"]))
+        else:
+            posted_batches.add(row["batch"])
     posted_batches.update(transfers.history(db, hotel, batches, events))
     for event in events:
         if event["batch"] in posted_batches and event.get("undo") == "withdraw":

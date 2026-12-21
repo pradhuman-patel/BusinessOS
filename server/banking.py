@@ -14,6 +14,7 @@ import review_history
 import transfers
 import owners
 import expenses
+import refunds
 from ledger import Ledger, Line, Entry, Posting, MAX_UNITS
 from openings import latest, today
 
@@ -46,7 +47,7 @@ CREATE TABLE IF NOT EXISTS bank_action(
 """
 
 
-SCHEMA += bank_balances.SCHEMA + transfers.SCHEMA + owners.SCHEMA + expenses.SCHEMA
+SCHEMA += bank_balances.SCHEMA + transfers.SCHEMA + owners.SCHEMA + expenses.SCHEMA + refunds.SCHEMA
 
 
 class Mapping(BaseModel):
@@ -255,6 +256,7 @@ def existing(db, hotel, account=None):
     transfers.attach(db, hotel, results)
     owners.attach(db, hotel, results)
     expenses.attach(db, hotel, results)
+    refunds.attach(db,hotel,results)
     # Refresh suggestions for older imports without changing their source data.
     for r in results:
         if r["status"]=="Pending" and r["suggestion"]=="Uncategorized":
@@ -300,6 +302,23 @@ def banking(database, path, start=None):
                     if opening and r["posted"]<opening["as_of"] and r["status"]=="Pending" and not r.get("loan_review"):
                         r["status"]="Before opening"
             return rows
+
+    @router.get("/{batch}/row/{position}/refunds")
+    def refund_options(batch:str,position:int):
+        with database() as (db,hotel):
+            _,profile=context(db,hotel,batch)
+            return refunds.options(db,profile,existing(db,hotel),(batch,position),start is None)
+
+    @router.post("/{batch}/row/{position}/refunds")
+    def refund(batch:str,position:int,request:refunds.Decision):
+        with database(True) as (db,hotel):
+            _,profile=context(db,hotel,batch)
+            return refunds.save(db,ledger,profile,existing(db,hotel),(batch,position),request,start is None)
+
+    @router.post("/refunds/{uid}/undo")
+    def undo_refund(uid:str):
+        with database(True) as (db,hotel):
+            return refunds.undo(db,ledger,hotel,uid,start is None)
 
     @router.get("/equipment-categories")
     def equipment_categories():
@@ -375,6 +394,7 @@ def banking(database, path, start=None):
             if not row or (row.get("original_batch"), row.get("original_position")) != (
                     review.original_batch, review.original_position):
                 raise HTTPException(409, "This pair is no longer available. Refresh activity.")
+            refunds.guard(db,batch,position)
             if row.get("expense_id"):
                 raise HTTPException(409,"Undo the historical classification first.")
             if row.get("owner_id"):
@@ -452,6 +472,7 @@ class Approval(BaseModel):
 
 def post_review(db, ledger, hotel, batch, position, request):
     source,profile=context(db,hotel,batch)
+    refunds.guard(db,batch,position)
     result=db.execute("""SELECT r.data,m.currency FROM bank_row r JOIN bank_run m ON m.batch=r.batch
         WHERE r.batch=? AND position=?""",(batch,position)).fetchone()
     if not result:

@@ -3,7 +3,19 @@ import { Input } from "./components/ui/input";
 import { money } from "./Opening";
 import "./banking.css";
 
+type Credit = {
+  mode: string;
+  category: string;
+  historical: boolean;
+  posted?: string;
+  description?: string;
+  remaining?: string;
+  sale_row?: number;
+};
 type Row = {
+  refund_id?: string;
+  refund_for?: string;
+  refunded?: string;
   original_batch?: string;
   original_position?: number;
   revision?: number;
@@ -867,6 +879,32 @@ function Review({
   const [selected, setSelected] = useState<Row>();
   const [lookupFailed, setLookupFailed] = useState(false);
   const path = "/" + r.batch + "/row/" + r.position;
+  const [credits, setCredits] = useState<Credit[]>([]);
+  const [credit, setCredit] = useState<Credit>();
+  const [creditError, setCreditError] = useState(false);
+  useEffect(() => {
+    let live = true;
+    setCredits([]);
+    setCredit(undefined);
+    setCreditError(false);
+    if (
+      r.source === "Credit card" &&
+      ["Pending", "Before opening"].includes(r.status) &&
+      /^(return|refund|adjustment)$/i.test(r.kind) &&
+      BigInt(r.amount) > 0n
+    ) {
+      api<Credit[]>(path + "/refunds")
+        .then((data) => {
+          if (live) setCredits(data);
+        })
+        .catch(() => {
+          if (live) setCreditError(true);
+        });
+    }
+    return () => {
+      live = false;
+    };
+  }, [path, r.status, r.kind, r.source, r.amount]);
   useEffect(() => {
     if (
       (!internal && !["Pending", "Historical review"].includes(r.status)) ||
@@ -902,35 +940,37 @@ function Review({
       r.status === "Historical review" ||
       (r.status === "Before opening" && !!r.owner_historical));
   const decision = posted ? "Reverse" : deposit ? "Deposit clearing" : category;
-  const blocked = r.expense_id
-    ? "Undo this historical classification in Review history."
-    : r.expense_blocked
-      ? "Review this payment, transfer, owner activity or loan before classifying expenses."
-      : r.owner_id
-        ? "Undo this owner decision in Review history."
-        : r.partner
-          ? "Matched with " +
-            r.partner +
-            ". Undo both sides from Review history."
-          : r.loan
-            ? "Automatic loan match. No ledger entry created."
-            : !account
-              ? "Account is archived or unavailable."
-              : posted
-                ? ""
-                : ["Duplicate", "Reversed"].includes(r.status)
-                  ? "This row is excluded from posting."
-                  : !account.opening
-                    ? "Verify the account opening balance first."
-                    : !r.expense_label && r.posted < account.opening.as_of
-                      ? "Historical activity before your opening date. Excluded from posting."
-                      : ["Payment or transfer", "Card credit"].includes(
-                            r.suggestion,
-                          )
-                        ? partners.length
-                          ? ""
-                          : "No eligible payment or transfer match. Check both imports and opening dates. Unmatched items stay pending."
-                        : "";
+  const blocked = r.refund_id
+    ? "Undo this credit in Review history."
+    : r.expense_id
+      ? "Undo this historical classification in Review history."
+      : r.expense_blocked
+        ? "Review this payment, transfer, owner activity or loan before classifying expenses."
+        : r.owner_id
+          ? "Undo this owner decision in Review history."
+          : r.partner
+            ? "Matched with " +
+              r.partner +
+              ". Undo both sides from Review history."
+            : r.loan
+              ? "Automatic loan match. No ledger entry created."
+              : !account
+                ? "Account is archived or unavailable."
+                : posted
+                  ? ""
+                  : ["Duplicate", "Reversed"].includes(r.status)
+                    ? "This row is excluded from posting."
+                    : !account.opening
+                      ? "Verify the account opening balance first."
+                      : !r.expense_label && r.posted < account.opening.as_of
+                        ? "Historical activity before your opening date. Excluded from posting."
+                        : ["Payment or transfer", "Card credit"].includes(
+                              r.suggestion,
+                            )
+                          ? partners.length
+                            ? ""
+                            : "No eligible payment or transfer match. Check both imports and opening dates. Unmatched items stay pending."
+                          : "";
   return (
     <dialog
       ref={ref}
@@ -1077,6 +1117,8 @@ function Review({
           "Statement balance": r.balance && fmt(BigInt(r.balance)),
           Status: r.status,
           "Approved as": r.decision,
+          "Original purchase": r.refund_for,
+          Refunded: r.refunded && fmt(BigInt(r.refunded)),
         }).map(([k, v]) =>
           v ? (
             <div key={k}>
@@ -1086,7 +1128,72 @@ function Review({
           ) : null,
         )}
       </dl>
-      {!owner &&
+      {creditError && (
+        <p role="alert">
+          Unable to check card credits. Reopen this transaction to retry.
+        </p>
+      )}
+      {credits.length > 0 && !resolving && (
+        <form
+          onSubmit={(ev) => {
+            ev.preventDefault();
+            if (credit)
+              void run(async () => {
+                await api(path + "/refunds", credit);
+                done(credit.mode + " saved in Review history.");
+              });
+          }}
+        >
+          <label>
+            Card credit
+            <select
+              required
+              defaultValue=""
+              onChange={(ev) =>
+                setCredit(credits[Number(ev.target.value)] ?? undefined)
+              }
+            >
+              <option value="" disabled>
+                Choose a match
+              </option>
+              {credits.map((o, i) => (
+                <option key={i} value={i}>
+                  {o.mode === "Cashback"
+                    ? "Cashback"
+                    : o.mode +
+                      " · " +
+                      o.category +
+                      (o.remaining
+                        ? " · " +
+                          o.posted +
+                          " · " +
+                          o.description +
+                          " · " +
+                          fmt(BigInt(o.remaining)) +
+                          " available · row " +
+                          o.sale_row
+                        : " · No purchase link")}
+                </option>
+              ))}
+            </select>
+          </label>
+          {credit && (
+            <p>
+              {credit.mode === "Cashback"
+                ? "Record separately from expenses and hotel revenue."
+                : credit.historical
+                  ? "Reduce the Testing expense estimate only. Balances stay unchanged."
+                  : "Reduce the expense and card debt by " +
+                    fmt(BigInt(r.amount)) +
+                    "."}
+            </p>
+          )}
+          <button disabled={!credit || busy}>Confirm credit</button>
+          {error && <p role="alert">{error}</p>}
+        </form>
+      )}
+      {!credits.length &&
+        !owner &&
         !posted &&
         !deposit &&
         !resolving &&
@@ -1309,7 +1416,8 @@ function Review({
           </div>
         </form>
       )}
-      {internal ||
+      {credits.length > 0 ||
+      internal ||
       owner ||
       resolving ||
       selected ||

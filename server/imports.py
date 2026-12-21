@@ -219,6 +219,8 @@ def import_routes(path, profile_store, start=None):
                     AND NOT EXISTS (SELECT 1 FROM bank_action v WHERE v.batch=a.batch
                     AND v.position=a.position AND v.decision='Reverse')""",(batch,)).fetchone():
                 reject("Reverse posted activity before withdrawing this source.",409)
+            if db.execute("SELECT 1 FROM active_refund WHERE batch=? OR purchase=?", (batch,batch)).fetchone():
+                reject("Undo linked refunds or cashback first.",409)
             if db.execute("SELECT 1 FROM active_expense WHERE batch=?", (batch,)).fetchone():
                 reject("Undo historical classifications in Review history first.",409)
             if db.execute("SELECT 1 FROM active_owner WHERE batch=?", (batch,)).fetchone():
