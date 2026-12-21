@@ -182,3 +182,22 @@ def test_equipment_excludes_operating_cost(client, category):
     assert report()==before
     client.post(new,json=dict(decision="Reverse")).raise_for_status()
     assert client.get("/api/accounts").json()==balances
+
+
+def test_historical_processor_discount(client):
+    from test_banking import batch, process
+    bank = account(client)
+    data = "Date,Description,Amount,Type\n" + "".join(
+        f"02/0{i}/2024,Card payment CO ENTRY DESCR:{code}SEC:CCD,-{i},ACH_DEBIT\n"
+        for i, code in enumerate(["AXP DISCNT", "COLLECTION", "CHGBCK/ADJ", "PAYMENT"], 1))
+    url = batch(client, bank, data.encode())
+    process(client, url)
+    payload = dict(category="Merchant processing", revision=0)
+    fee = url + "/row/2/historical-expense"
+    assert client.post(fee, json=dict(payload, category="Utilities")).status_code == 409
+    saved = client.post(fee, json=payload)
+    saved.raise_for_status()
+    assert client.post(fee, json=payload).status_code == 409
+    for pos in (3, 4, 5):
+        assert client.post(f"{url}/row/{pos}/historical-expense", json=payload).status_code == 409
+    client.post("/api/banking/historical-expenses/" + saved.json()["id"] + "/undo", json={}).raise_for_status()

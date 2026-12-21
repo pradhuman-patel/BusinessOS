@@ -78,10 +78,10 @@ class Label(BaseModel):
     confirmed_insurance_sale: StrictBool = False
 
 
-def eligible(r, opening, profile, *, insurance_sale=False):
+def eligible(r, opening, profile, *, confirmed_exception=False):
     return (opening and r["status"]=="Pending" and not r.get("loan_review")
             and r["posted"] < opening["as_of"] and r["posted"] <= today(profile).isoformat()
-            and int(r["amount"]) < 0 and r["currency"]==profile["currency"] and (not protected(r) or insurance_sale))
+            and int(r["amount"]) < 0 and r["currency"]==profile["currency"] and (not protected(r) or confirmed_exception))
 
 
 def label(db, profile, row, request):
@@ -94,7 +94,14 @@ def label(db, profile, row, request):
                       and row["suggestion"] == "Uncategorized"
                       and not row.get("possible_card_payment")
                       and re.fullmatch(r"CC PYMT [A-Z0-9]+", row["description"], re.I) is not None)
-    if not eligible(row,opening,profile,insurance_sale=insurance_sale) or request.revision != row.get("expense_revision",0):
+    # A processor discount debit is distinct from a payment to the card issuer.
+    discount_fee = (request.category == "Merchant processing"
+                    and row["source"] == "Bank" and row["kind"] == "ACH_DEBIT"
+                    and row["suggestion"] == "Payment or transfer"
+                    and not row.get("possible_card_payment")
+                    and re.search(r"\bCO ENTRY DESCR:\s*AXP DISCNT\s*SEC:", row["description"], re.I) is not None)
+    if (not eligible(row, opening, profile, confirmed_exception=insurance_sale or discount_fee)
+            or request.revision != row.get("expense_revision", 0)):
         raise HTTPException(409,"This transaction is no longer available for historical classification.")
     uid = str(uuid4())
     db.execute("INSERT INTO historical_expense(id,batch,position,category) VALUES (?,?,?,?)",
