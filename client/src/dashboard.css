@@ -609,3 +609,26 @@ dialog::backdrop {
     text-align: left;
   }
 }
+
+.expense-summary {
+  margin-bottom: var(--gap);
+  padding: 0 16px;
+  background: white;
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+}
+.expense-summary summary {
+  padding-block: 13px;
+  cursor: pointer;
+  font-weight: 600;
+}
+.expense-summary p { margin: 0 0 12px; }
+.expense-summary h3 { margin: 14px 0 6px; }
+.cost-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--edge);
+  font-variant-numeric: tabular-nums;
+}

@@ -1,0 +1,115 @@
+import pytest
+from test_banking import client, account
+from test_transfers import imported
+from test_synxis import pdf, send
+
+RESULT = "/api/imports/operating-result?through=2024-03-31"
+
+
+def test_profit_excludes_payments_and_tax(client):
+    bank, card = account(client),account(client,"Credit card")
+    def result():
+        response = client.get(RESULT)
+        response.raise_for_status()
+        return response.json()
+    assert result()["profit"] is None
+    raw = pdf()
+    send(client,raw,send(client,raw).json()["token"]).raise_for_status()
+    assert result()["profit"] is None
+    purchase = imported(client,card,"03/01/2024,Hotel groceries,-25",True)
+    check = imported(client,bank,"03/01/2024,Check 15,-30")
+    for url,category in [(purchase,"Breakfast & food"), (check,"Payroll")]:
+        for _ in range(2):
+            client.post(url,json=dict(decision=category)).raise_for_status()
+    left = imported(client,bank,"03/03/2024,Card payment,-25")
+    right = imported(client,card,"03/04/2024,Payment received,25",True)
+    assert result()["profit"]=="5200"
+    assert result()["expenses"]=="5500"
+    assert len(result()["items"])==2
+    for row in [left,right]:
+        assert client.post(row,json=dict(decision="Payroll")).status_code==409
+    client.post(left+"/match",json=dict(batch=right.split("/")[3],position=2)).raise_for_status()
+    assert result()["profit"]=="5200"
+    assert client.get(RESULT.replace("03-31","04-30")).json()["profit"] is None
+    assert client.get(RESULT.replace("03-31","04-30")+"&yearly=true").json()["profit"]=="5200"
+    client.post(check,json=dict(decision="Reverse")).raise_for_status()
+    assert result()["profit"]=="8200"
+
+
+def test_testing_preview_and_undo(client):
+    bank = account(client)
+    raw = pdf()
+    send(client,raw,send(client,raw).json()["token"]).raise_for_status()
+    row = imported(client,bank,"02/27/2024,Check 44,-30")
+    balances = client.get("/api/accounts").json()
+    payload = dict(category="Linens & laundry",revision=0)
+    url = row+"/historical-expense"
+    saved = client.post(url,json=payload)
+    saved.raise_for_status()
+    assert client.post(url,json=payload).status_code==409
+    assert client.post(row+"/owner",json=dict(decision="Owner withdrawal",revision=0,historical=True,confirmed=True)).status_code==409
+    report = client.get(RESULT+"&yearly=true").json()
+    assert report["profit"] is None and report["preview"]["profit"]=="327000"
+    assert client.get("/api/accounts").json()==balances
+    assert client.get(RESULT).json()["preview"] is None
+    undo = "/api/banking/historical-expenses/"+saved.json()["id"]+"/undo"
+    client.post(undo).raise_for_status()
+    assert client.post(undo).status_code==409
+    assert client.get(RESULT+"&yearly=true").json()["preview"] is None
+    assert client.get("/api/accounts").json()==balances
+    assert len([r for r in client.get("/api/banking/history").json() if r["kind"]=="Historical expense"])==2
+
+
+@pytest.mark.parametrize("description",["Credit CRD","Card PMT","AUTOPAY","Owner draw","XFER"])
+def test_exclusions(client,description):
+    bank = account(client)
+    url = imported(client,bank,"03/01/2024,"+description+",-10")
+    assert client.post(url,json=dict(decision="Insurance")).status_code==409
+    old = imported(client,bank,"02/25/2024,"+description+",-10")
+    assert client.post(old+"/historical-expense",json=dict(category="Insurance",revision=0)).status_code==409
+
+
+def test_generic_debit_with_card_payment_is_not_a_second_expense(client):
+    bank,card = account(client),account(client,"Credit card")
+    left = imported(client,bank,"03/04/2024,ACH debit,-75")
+    imported(client,card,"03/05/2024,Payment received,75",True)
+    assert client.post(left,json={"decision":"Payroll"}).status_code==409
+    assert client.get(RESULT).json()["expenses"] is None
+
+
+@pytest.mark.parametrize("tax", ["City Sales Tax", "State Sales Tax"])
+def test_sales_tax_not_expense(client,tax):
+    from datetime import date
+    bank = account(client)
+    raw = pdf()
+    send(client,raw,send(client,raw).json()["token"]).raise_for_status()
+    old = imported(client,bank,"02/20/2024,Check 222,-5")
+    current = imported(client,bank,"03/02/2024,Check 223,-5")
+    wages = imported(client,bank,"02/18/2024,Check 224,-30")
+    client.post(wages+"/historical-expense",json=dict(category="Payroll", revision=0)).raise_for_status()
+    assert tax in client.get("/api/banking/sales-tax-categories").json()
+    assert tax not in client.get("/api/banking/expense-categories").json()
+    def snapshot():
+        return (client.get(RESULT+"&yearly=true").json(),client.get("/api/accounts").json())
+    before = snapshot()
+    body = dict(category=tax, revision=0)
+    response = client.post(old+"/historical-expense",json=body)
+    response.raise_for_status()
+    assert client.post(old+"/historical-expense",json=body).status_code==409
+    assert before == snapshot()
+    event = next(e for e in client.get("/api/banking/history").json() if e["kind"]=="Sales tax")
+    assert event["title"]=="Historical · "+tax and event["undo"]=="expense"
+    undo="/api/banking/historical-expenses/"+response.json()["id"]+"/undo"
+    client.post(undo).raise_for_status()
+    assert client.post(undo).status_code==409
+    assert before == snapshot()
+    for _ in range(2):
+        client.post(current,json=dict(decision=tax)).raise_for_status()
+    hotel=client.get("/api/setup").json()["profile"]["id"]
+    movement=client.app.state.ledger.movement(hotel,date(2024,3,31))["minor_units"]
+    assert movement["pms:tax"]==500 and movement["financial:"+bank]==11845
+    assert snapshot()[0]==before[0] and snapshot()[1][0]["expense_minor"] is None
+    client.post(current,json=dict(decision="Reverse")).raise_for_status()
+    assert snapshot()==before
+    card=imported(client,account(client,"Credit card"),"03/02/2024,Store,-50",True)
+    assert client.post(card,json=dict(decision=tax)).status_code==409

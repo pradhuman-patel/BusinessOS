@@ -31,7 +31,8 @@ type EventRecord = {
   counts?: Record<string, number>;
   pair?: string;
   owner_id?: string;
-  undo?: "owner" | "unmatch" | "reopen" | "reverse" | "withdraw";
+  expense_id?: string;
+  undo?: "expense" | "owner" | "unmatch" | "reopen" | "reverse" | "withdraw";
 };
 function label(e: EventRecord) {
   return e.undo === "unmatch"
@@ -63,23 +64,25 @@ function Undo({
     setBusy(true);
     const row = "/api/banking/" + e.batch + "/row/" + e.position;
     const [url, body] =
-      e.undo === "owner"
-        ? ["/api/banking/owners/" + e.owner_id + "/undo", {}]
-        : e.undo === "unmatch"
-          ? ["/api/banking/transfers/" + e.pair + "/undo", {}]
-          : e.undo === "withdraw"
-            ? ["/api/imports/" + e.batch + "/withdraw", { reason }]
-            : e.undo === "reverse"
-              ? [row, { decision: "Reverse" }]
-              : [
-                  row + "/duplicate",
-                  {
-                    choice: "reopen",
-                    revision: e.revision,
-                    original_position: e.original_position,
-                    original_batch: e.original_batch,
-                  },
-                ];
+      e.undo === "expense"
+        ? ["/api/banking/historical-expenses/" + e.expense_id + "/undo", {}]
+        : e.undo === "owner"
+          ? ["/api/banking/owners/" + e.owner_id + "/undo", {}]
+          : e.undo === "unmatch"
+            ? ["/api/banking/transfers/" + e.pair + "/undo", {}]
+            : e.undo === "withdraw"
+              ? ["/api/imports/" + e.batch + "/withdraw", { reason }]
+              : e.undo === "reverse"
+                ? [row, { decision: "Reverse" }]
+                : [
+                    row + "/duplicate",
+                    {
+                      choice: "reopen",
+                      revision: e.revision,
+                      original_position: e.original_position,
+                      original_batch: e.original_batch,
+                    },
+                  ];
     try {
       const res = await fetch(url, {
         method: "POST",
@@ -126,24 +129,28 @@ function Undo({
           {e.position && " · Row " + e.position}
         </p>
         <p>
-          {e.undo === "owner"
-            ? e.historical
-              ? "Remove this label without changing balances."
-              : "Reverse this equity posting on its original date and return it to review."
-            : e.undo === "unmatch"
+          {e.undo === "expense"
+            ? e.kind === "Sales tax"
+              ? "Remove this historical sales tax label. Balances and profit stay unchanged."
+              : "Remove this cost from the Testing estimate. Balances stay unchanged."
+            : e.undo === "owner"
               ? e.historical
-                ? "Remove the historical link. Balances and financial totals will stay unchanged."
-                : "Reverse both sides on their original posting dates and return the transactions to review."
-              : e.undo === "reopen"
-                ? "Return this pair to Pending review. Balances stay unchanged."
-                : e.undo === "reverse"
-                  ? "Create an offsetting entry dated " +
-                    e.posted +
-                    ". Ledger totals will change. " +
-                    (e.linked
-                      ? "The merchant deposit will return to pending."
-                      : "")
-                  : "Remove this batch from active imports. Its rows and CSV balance will no longer be used. Reverse any active postings first."}
+                ? "Remove this label without changing balances."
+                : "Reverse this equity posting on its original date and return it to review."
+              : e.undo === "unmatch"
+                ? e.historical
+                  ? "Remove the historical link. Balances and financial totals will stay unchanged."
+                  : "Reverse both sides on their original posting dates and return the transactions to review."
+                : e.undo === "reopen"
+                  ? "Return this pair to Pending review. Balances stay unchanged."
+                  : e.undo === "reverse"
+                    ? "Create an offsetting entry dated " +
+                      e.posted +
+                      ". Ledger totals will change. " +
+                      (e.linked
+                        ? "The merchant deposit will return to pending."
+                        : "")
+                    : "Remove this batch from active imports. Its rows and CSV balance will no longer be used. Reverse any active postings first."}
         </p>
         <p>The original record and this change will both stay in history.</p>
         {e.undo === "withdraw" && (
@@ -356,6 +363,8 @@ export function ReviewHistory({
           <option>Posting</option>
           <option>Transfer</option>
           <option>Owner</option>
+          <option>Historical expense</option>
+          <option>Sales tax</option>
           <option>Import</option>
         </select>
       </div>
@@ -389,6 +398,7 @@ export function ReviewHistory({
                 e.title,
                 e.pair,
                 e.owner_id,
+                e.expense_id,
               ].join(":")}
               onClick={() => inspect(e)}
             >
@@ -422,17 +432,21 @@ export function ReviewHistory({
           close={() => select(undefined)}
           done={() => {
             tell(
-              selected.undo === "owner"
-                ? "Owner decision undone."
-                : selected.undo === "unmatch"
-                  ? selected.historical
-                    ? "Historical match undone. Balances unchanged."
-                    : "Match undone. Both postings reversed."
-                  : selected.undo === "reopen"
-                    ? "Decision reopened. Check Pending review."
-                    : selected.undo === "reverse"
-                      ? "Reversal recorded."
-                      : "Import withdrawn.",
+              selected.undo === "expense"
+                ? selected.kind === "Sales tax"
+                  ? "Sales tax label undone."
+                  : "Historical expense undone."
+                : selected.undo === "owner"
+                  ? "Owner decision undone."
+                  : selected.undo === "unmatch"
+                    ? selected.historical
+                      ? "Historical match undone. Balances unchanged."
+                      : "Match undone. Both postings reversed."
+                    : selected.undo === "reopen"
+                      ? "Decision reopened. Check Pending review."
+                      : selected.undo === "reverse"
+                        ? "Reversal recorded."
+                        : "Import withdrawn.",
             );
             select(undefined);
             inspect(undefined);

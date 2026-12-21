@@ -31,6 +31,10 @@ type Row = {
   suggestion: string;
   category: string;
   decision: string;
+  expense_id?: string;
+  expense_label?: boolean;
+  expense_blocked?: boolean;
+  expense_revision?: number;
   owner_id?: string;
   owner_option?: string;
   owner_revision?: number;
@@ -283,10 +287,20 @@ function Rows({
   const [account, pick] = useState("");
   const [flow, direction] = useState("");
   const [page, turn] = useState(0);
+  const reviewExpense = (r: Row) =>
+    r.expense_label ||
+    (r.status === "Pending" &&
+      !r.expense_blocked &&
+      !r.owner_suggested &&
+      BigInt(r.amount) < 0n);
+  const reviewCount = select ? rows.filter(reviewExpense).length : 0;
   const filtered = rows.filter(
     (r) =>
       (!account || r.account_id === account) &&
-      (!status || r.status === status) &&
+      (!status ||
+        (status === "expense-review"
+          ? reviewExpense(r)
+          : r.status === status)) &&
       (!flow || (r.amount && (BigInt(r.amount) > 0 ? "in" : "out") === flow)) &&
       [
         r.description,
@@ -347,8 +361,13 @@ function Rows({
           onChange={(e) => filter(e.target.value)}
         >
           <option value="">All statuses</option>
+          {select && (
+            <option value="expense-review">
+              Expense review ({reviewCount})
+            </option>
+          )}
           {Array.from(new Set([...rows.map((r) => r.status), status]))
-            .filter(Boolean)
+            .filter((s) => s && s !== "expense-review")
             .map((s) => (
               <option key={s} value={s}>
                 {s} ({rows.filter((r) => r.status === s).length})
@@ -690,12 +709,16 @@ export function Activity({
           Refresh
         </button>
       </div>
-      {error ? (
-        <p role="alert">{error}</p>
-      ) : !loaded || busy || accountStatus ? (
+      {error && <p role="alert">{error}</p>}
+      {!error && (!loaded || busy || accountStatus) && (
         <p role="status">{accountStatus || "Loading activity…"}</p>
-      ) : (
-        <>
+      )}
+      {/* Keep Rows mounted across saves so its filters and page survive refresh. */}
+      {loaded && (
+        <div
+          inert={busy || !!accountStatus || !!error}
+          hidden={!!error || (!!accountStatus && !busy)}
+        >
           {notice && <p role="status">{notice}</p>}
           {pending && (
             <>
@@ -755,7 +778,7 @@ export function Activity({
               }}
             />
           )}
-        </>
+        </div>
       )}
     </section>
   );
@@ -780,6 +803,22 @@ function Review({
   const fmt = money(r.currency);
   const [owner, setOwner] = useState(false);
   const [category, pick] = useState("");
+  const [categories, setCategories] = useState<string[]>([]);
+  const [taxes, setTaxes] = useState<string[]>([]);
+  const tax = taxes.includes(category);
+  const [categoryError, setCategoryError] = useState(false);
+  useEffect(() => {
+    if (BigInt(r.amount) < 0n && !r.expense_blocked)
+      api<string[]>("/expense-categories")
+        .then(setCategories)
+        .catch(() => setCategoryError(true));
+  }, [r.amount, r.expense_blocked]);
+  useEffect(() => {
+    if (r.source === "Bank" && BigInt(r.amount) < 0n && !r.expense_blocked)
+      api<string[]>("/sales-tax-categories")
+        .then(setTaxes)
+        .catch(() => setCategoryError(true));
+  }, [r.source, r.amount, r.expense_blocked]);
   const [match, link] = useState("");
   const candidates =
     account?.pending_deposits?.filter(
@@ -837,29 +876,35 @@ function Review({
   const posted = r.status === "Posted";
   const deposit = BigInt(r.amount) > 0n;
   const decision = posted ? "Reverse" : deposit ? "Deposit clearing" : category;
-  const blocked = r.owner_id
-    ? "Undo this owner decision in Review history."
-    : r.partner
-      ? "Matched with " + r.partner + ". Undo both sides from Review history."
-      : r.loan
-        ? "Automatic loan match. No ledger entry created."
-        : !account
-          ? "Account is archived or unavailable."
-          : posted
-            ? ""
-            : ["Duplicate", "Reversed"].includes(r.status)
-              ? "This row is excluded from posting."
-              : !account.opening
-                ? "Verify the account opening balance first."
-                : r.posted < account.opening.as_of
-                  ? "Historical activity before your opening date. Excluded from posting."
-                  : ["Payment or transfer", "Card credit"].includes(
-                        r.suggestion,
-                      )
-                    ? partners.length
-                      ? ""
-                      : "No eligible payment or transfer match. Check both imports and opening dates. Unmatched items stay pending."
-                    : "";
+  const blocked = r.expense_id
+    ? "Undo this historical classification in Review history."
+    : r.expense_blocked
+      ? "Review this payment, transfer, owner activity or loan before classifying expenses."
+      : r.owner_id
+        ? "Undo this owner decision in Review history."
+        : r.partner
+          ? "Matched with " +
+            r.partner +
+            ". Undo both sides from Review history."
+          : r.loan
+            ? "Automatic loan match. No ledger entry created."
+            : !account
+              ? "Account is archived or unavailable."
+              : posted
+                ? ""
+                : ["Duplicate", "Reversed"].includes(r.status)
+                  ? "This row is excluded from posting."
+                  : !account.opening
+                    ? "Verify the account opening balance first."
+                    : !r.expense_label && r.posted < account.opening.as_of
+                      ? "Historical activity before your opening date. Excluded from posting."
+                      : ["Payment or transfer", "Card credit"].includes(
+                            r.suggestion,
+                          )
+                        ? partners.length
+                          ? ""
+                          : "No eligible payment or transfer match. Check both imports and opening dates. Unmatched items stay pending."
+                        : "";
   return (
     <dialog
       ref={ref}
@@ -1175,6 +1220,18 @@ function Review({
           onSubmit={(e) => {
             e.preventDefault();
             void run(async () => {
+              if (r.expense_label) {
+                await api(path + "/historical-expense", {
+                  category,
+                  revision: r.expense_revision ?? 0,
+                });
+                done(
+                  tax
+                    ? category + " saved. Balances and profit unchanged."
+                    : "Historical expense saved to the Testing estimate. Balances unchanged.",
+                );
+                return;
+              }
               await api("/" + r.batch + "/row/" + r.position, {
                 decision,
                 distinct,
@@ -1223,43 +1280,82 @@ function Review({
               ) : (
                 <>
                   <label>
-                    Expense category
+                    Transaction category
                     <select
                       required
                       value={category}
                       onChange={(e) => pick(e.target.value)}
                     >
                       <option value="">Choose category</option>
-                      {[
-                        "Supplies",
-                        "Utilities",
-                        "Maintenance",
-                        "Fees",
-                        "Other expense",
-                      ].map((c) => (
-                        <option key={c}>{c}</option>
-                      ))}
+                      {taxes.length > 0 && (
+                        <optgroup label="Sales tax remittances">
+                          {taxes.map((t) => (
+                            <option key={t}>{t}</option>
+                          ))}
+                        </optgroup>
+                      )}
+                      <optgroup label="Operating expenses">
+                        {categories.map((c) => (
+                          <option key={c}>{c}</option>
+                        ))}
+                      </optgroup>
                     </select>
                   </label>
-                  <p>
-                    Record an expense and{" "}
-                    {r.source === "Bank"
-                      ? "reduce bank cash"
-                      : "increase the card amount owed"}
-                    .
-                  </p>
+                  {categoryError && (
+                    <p role="alert">
+                      Categories unavailable. Reopen this transaction to retry.
+                    </p>
+                  )}
+                  {category === "Payroll" && (
+                    <p>
+                      Only include wages once. Exclude payroll liability
+                      payments and wages already recorded elsewhere.
+                    </p>
+                  )}
+                  {tax ? (
+                    <p>
+                      {r.expense_label
+                        ? "Testing only. This label leaves balances, operating expenses and profit unchanged."
+                        : "Reduce bank cash and sales tax payable. Operating expenses and profit stay unchanged."}
+                    </p>
+                  ) : r.expense_label ? (
+                    <p>
+                      Testing only. Include this cost in the historical estimate
+                      without changing balances or posted profit.
+                    </p>
+                  ) : (
+                    <p>
+                      Record an expense and{" "}
+                      {r.source === "Bank"
+                        ? "reduce bank cash"
+                        : "increase the card amount owed"}
+                      .
+                    </p>
+                  )}
                 </>
               )}
               <label className="check">
-                <input type="checkbox" required />I verified this{" "}
-                {deposit ? "deposit" : "expense"} is separate from the opening
-                balance and is not a transfer, loan or card payment.
+                <input key={category} type="checkbox" required />I verified this{" "}
+                {tax
+                  ? "is a remittance of collected sales tax."
+                  : r.expense_label
+                    ? "is a hotel expense for the Testing estimate."
+                    : (deposit ? "deposit" : "expense") +
+                      " is separate from the opening balance."}{" "}
+                This excludes transfers, owner activity, loan principal and card
+                payments.
               </label>
             </>
           )}
           {error && <p role="alert">{error}</p>}
           <button disabled={busy || !decision}>
-            {posted ? "Confirm reversal" : "Approve and post"}
+            {posted
+              ? "Confirm reversal"
+              : r.expense_label
+                ? tax
+                  ? "Confirm historical tax"
+                  : "Confirm historical expense"
+                : "Approve and post"}
           </button>
         </form>
       )}

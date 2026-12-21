@@ -13,6 +13,7 @@ import loans
 import review_history
 import transfers
 import owners
+import expenses
 from ledger import Ledger, Line, Entry, Posting, MAX_UNITS
 from openings import latest, today
 
@@ -45,7 +46,7 @@ CREATE TABLE IF NOT EXISTS bank_action(
 """
 
 
-SCHEMA += bank_balances.SCHEMA + transfers.SCHEMA + owners.SCHEMA
+SCHEMA += bank_balances.SCHEMA + transfers.SCHEMA + owners.SCHEMA + expenses.SCHEMA
 
 
 class Mapping(BaseModel):
@@ -250,6 +251,7 @@ def existing(db, hotel, account=None):
             originals.setdefault(key, (row["batch"], row["position"]))
     transfers.attach(db, hotel, results)
     owners.attach(db, hotel, results)
+    expenses.attach(db, hotel, results)
     return results
 
 
@@ -284,9 +286,38 @@ def banking(database, path, start=None):
                 openings=latest(db,hotel)
                 for r in rows:
                     opening=openings.get(r["account_id"])
+                    if start is None and expenses.eligible(r,opening,profile):
+                        r["expense_label"] = True
+                    if r["status"]=="Pending" and int(r["amount"])<0 and (expenses.protected(r) or r.get("loan_review")):
+                        r["expense_blocked"] = True
                     if opening and r["posted"]<opening["as_of"] and r["status"]=="Pending" and not r.get("loan_review"):
                         r["status"]="Before opening"
             return rows
+
+    @router.get("/sales-tax-categories")
+    def sales_tax_categories():
+        return expenses.TAXES
+
+    @router.get("/expense-categories")
+    def categories():
+        return expenses.CATEGORIES
+
+    if start is None:
+        @router.post("/{batch}/row/{position}/historical-expense")
+        def expense_label(batch:str,position:int,request:expenses.Label):
+            with database(True) as (db,hotel):
+                _,profile=context(db,hotel,batch)
+                rows=existing(db,hotel)
+                loans.match(db,hotel,rows)
+                row=next((r for r in rows if (r["batch"],r["position"])==(batch,position)),None)
+                if not row:
+                    raise HTTPException(404,"Transaction unavailable.")
+                return expenses.label(db,profile,row,request)
+
+        @router.post("/historical-expenses/{uid}/undo")
+        def undo_expense(uid:str):
+            with database(True) as (db,hotel):
+                return expenses.undo(db,hotel,uid)
 
     @router.post("/{batch}/row/{position}/owner")
     def classify_owner(batch:str,position:int,request:owners.Confirmation):
@@ -333,6 +364,8 @@ def banking(database, path, start=None):
             if not row or (row.get("original_batch"), row.get("original_position")) != (
                     review.original_batch, review.original_position):
                 raise HTTPException(409, "This pair is no longer available. Refresh activity.")
+            if row.get("expense_id"):
+                raise HTTPException(409,"Undo the historical classification first.")
             if row.get("owner_id"):
                 raise HTTPException(409,"Undo the owner decision first.")
             if row.get("partner"):
@@ -401,7 +434,7 @@ def banking(database, path, start=None):
 
 
 class Approval(BaseModel):
-    decision: Literal["Utilities","Fees","Supplies","Maintenance","Other expense","Deposit clearing","Reverse"]
+    decision: expenses.Category | expenses.SalesTax | Literal["Deposit clearing","Reverse"]
     distinct: bool = False
     pending_id: str | None = None
 
@@ -412,6 +445,8 @@ def post_review(db, ledger, hotel, batch, position, request):
         WHERE r.batch=? AND position=?""",(batch,position)).fetchone()
     if not result:
         raise HTTPException(404,"No processed transaction.")
+    if db.execute("SELECT 1 FROM active_expense WHERE batch=? AND position=?", (batch,position)).fetchone():
+        raise HTTPException(409,"Undo the historical classification first.")
     if db.execute("SELECT 1 FROM active_owner WHERE batch=? AND position=?", (batch,position)).fetchone():
         raise HTTPException(409,"Undo the owner decision first.")
     if db.execute("""SELECT 1 FROM current_matches WHERE hotel=? AND
@@ -449,10 +484,12 @@ def post_review(db, ledger, hotel, batch, position, request):
             raise HTTPException(409,"Confirm this is a separate transaction.")
         activity = existing(db, hotel)
         loans.match(db, hotel, activity)
-        if any(r.get("loan") and r["batch"] == batch and r["position"] == position for r in activity):
+        if any((r.get("loan") or r.get("loan_review")) and r["batch"] == batch and r["position"] == position for r in activity):
             raise HTTPException(409, "Matched loan payments cannot be posted as expenses.")
         value=int(row["amount"])
-        if row["suggestion"] in ("Payment or transfer","Card credit"):
+        if any(r.get("possible_card_payment") and (r["batch"],r["position"])==(batch,position) for r in activity):
+            raise HTTPException(409,"Review the possible credit card payment first.")
+        if expenses.protected(row):
             raise HTTPException(409,"Requires payment, transfer or credit matching.")
         if (value>0)!=(decision=="Deposit clearing"):
             raise HTTPException(409,"Decision does not match amount.")
@@ -464,8 +501,15 @@ def post_review(db, ledger, hotel, batch, position, request):
                 raise HTTPException(409,"Pending deposit does not match this bank credit.")
             db.execute("INSERT INTO merchant_link(pending_id,batch,position) VALUES(?,?,?)",
                        (request.pending_id,batch,position))
-        contra="deposit-clearing" if value>0 else "expense:"+decision
-        ledger.register_in(db,hotel,contra,"liability" if value>0 else "expense")
+        if decision in expenses.TAXES:
+            if source["source"] != "Bank":
+                raise HTTPException(409,"Select a bank withdrawal for a sales tax remittance.")
+            # SynXis records collected tax in one shared payable. The decision identifies jurisdiction.
+            contra = "pms:tax"
+            ledger.register_in(db,hotel,contra,"liability")
+        else:
+            contra="deposit-clearing" if value>0 else "expense:"+decision
+            ledger.register_in(db,hotel,contra,"liability" if value>0 else "expense")
         entry=ledger.post_in(db,profile,Entry(**meta,lines=[
             Line(code="financial:"+account,side="debit" if value>0 else "credit",units=abs(value)),
             Line(code=contra,side="credit" if value>0 else "debit",units=abs(value))]))

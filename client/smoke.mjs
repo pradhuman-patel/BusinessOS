@@ -510,12 +510,13 @@ with sqlite3.connect(sys.argv[1]) as db:
   await submit();
   await page.locator(".entry").getByText("$100.00").waitFor();
   for (const [name, source, account, activity] of [
-    ["out.csv", "Bank", "Operating", "2026-01-02,Card payment,-25.00\n2025-12-20,Prior autopay,-35.00\n2026-01-03,Owner draw,-19.00"],
+    ["out.csv", "Bank", "Operating", "2026-01-02,Card payment,-25.00\n2025-12-20,Prior autopay,-35.00\n2025-12-16,County check,-5.00\n2026-01-03,Owner draw,-19.00\n2026-01-03,Check 215,-30.00"],
     [
       "in.csv",
       "Credit card",
       "Hotel card",
-      "2026-01-03,Payment received,25.00\n2025-12-21,Prior payment,35.00",
+      "2026-01-03,Payment received,25.00\n2025-12-21,Prior payment,35.00\n2025-12-17,Laundry vendor,-12.00\n2026-01-03,Hotel groceries,-25.00" +
+        Array.from({length: 26}, (_,i) => "\n2025-12-18,Laundry supplies " + i + ",-8.00").join(""),
     ],
   ]) {
     await click("Upload");
@@ -583,6 +584,62 @@ with sqlite3.connect(sys.argv[1]) as db:
   await click("Confirm undo");
   await page.getByText(/Owner decision undone/).waitFor();
   console.log("Owner suggestion, confirmation and undo passed");
+  for (const [description,category] of [["Check 215","Payroll"],["Hotel groceries","Breakfast & food"]]) {
+    await click("Pending review");
+    await page.locator(".activity-row").filter({hasText:description}).click();
+    await page.getByLabel("Transaction category").selectOption(category);
+    await page.locator("dialog form input[type=checkbox]").check();
+    await click("Approve and post");
+    await page.locator("dialog").waitFor({state:"hidden"});
+  }
+  await click("Dashboard");
+  await click("Yearly");
+  await page.locator(".metrics").getByText("$55.00").waitFor();
+  await page.locator(".metrics").getByText("$52.00").waitFor();
+  await page.locator(".expense-summary summary").click();
+  await page.getByText("Breakfast & food · Credit card").waitFor();
+  await page.getByText("Payroll · Bank").waitFor();
+  await fits();
+  await click("Transactions");
+  await click("Activity");
+  await page.getByRole("heading", {name:"Bank & card activity"}).waitFor();
+  await page.locator(".bank .activity-row").first().waitFor();
+  await page.getByLabel("Activity status").selectOption("expense-review");
+  await page.getByLabel("Search activity").fill("Laundry");
+  await page.getByLabel("Activity account").selectOption({label:"Hotel card"});
+  await click("Next");
+  await page.getByText("26–27 of 27 rows").waitFor();
+  await page.locator(".activity-row").filter({hasText:"Laundry vendor"}).click();
+  await page.getByLabel("Transaction category").selectOption("Linens & laundry");
+  await page.locator("dialog form input[type=checkbox]").check();
+  await click("Confirm historical expense");
+  await page.getByText(/Historical expense saved/).waitFor();
+  await page.getByText("26–26 of 26 rows").waitFor();
+  assert.equal(await page.getByLabel("Activity status").inputValue(),"expense-review");
+  assert.equal(await page.getByLabel("Search activity").inputValue(),"Laundry");
+  assert.equal(await page.locator('[aria-label="Activity account"] option:checked').innerText(),"Hotel card");
+  console.log("Page two and filters preserved after classification");
+  await click("Review history");
+  await page.locator(".audit .activity-row").filter({hasText:"Laundry vendor"}).first().click();
+  await click("Undo decision");
+  await click("Confirm undo");
+  await page.getByText("Historical expense undone.").waitFor();
+  await click("Activity");
+  await page.getByRole("heading", {name:"Bank & card activity"}).waitFor();
+  await page.getByLabel("Search activity").fill("County check");
+  await page.locator(".activity-row").filter({hasText:"County check"}).click();
+  await page.getByLabel("Transaction category").selectOption("State Sales Tax");
+  await page.getByLabel("Transaction category").selectOption("City Sales Tax");
+  await page.locator("dialog form input[type=checkbox]").check();
+  await click("Confirm historical tax");
+  await page.getByText(/City Sales Tax saved/).waitFor();
+  await click("Review history");
+  await page.locator(".audit .activity-row").filter({hasText:"City Sales Tax"}).first().click();
+  await click("Undo decision");
+  await click("Confirm undo");
+  await page.getByText("Sales tax label undone.").waitFor();
+  console.log("Sales tax label and undo passed");
+  console.log("Checking and card expenses and preliminary profit passed");
   console.log("Monthly and yearly dashboard checks passed");
   console.log("SynXis daily report checks passed");
   console.log("Duplicate review checks passed");

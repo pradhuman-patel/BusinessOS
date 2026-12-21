@@ -1,6 +1,7 @@
 """Read the original review records, even after a withdrawal or reversal."""
 import json
 import transfers
+from expenses import TAXES
 
 
 def history(db, hotel, active):
@@ -53,7 +54,7 @@ def history(db, hotel, active):
         live = current.get((row["batch"], row["position"]))
         if not live:
             item["state"] = "Source withdrawn"
-        elif live["status"] in ("Posted", "Reversed", "Matched", "Owner posted", "Owner labeled"):
+        elif live["status"] in ("Posted", "Reversed", "Matched", "Owner posted", "Owner labeled", "Historical expense", "Historical tax"):
             item["state"] = live["status"]
         elif live.get("revision") != row["revision"]:
             item["state"] = "Superseded"
@@ -77,7 +78,7 @@ def history(db, hotel, active):
         reversal = row["decision"] == "Reverse"
         linked = bool(row["pending_id"])
         live = current.get((row["batch"], row["position"]))
-        item.update(kind="Posting", actor=row["actor"], entry=row["entry"], linked=linked)
+        item.update(kind="Sales tax" if row["decision"] in TAXES else "Posting", actor=row["actor"], entry=row["entry"], linked=linked)
         if reversal:
             item.update(title="Posting reversed", state="Reversed")
         else:
@@ -101,6 +102,19 @@ def history(db, hotel, active):
         if row["undone"]:
             events.append(dict(item, title=title+" undone", entry=row["reversal"],
                                at=row["undone"], state="Reversed"))
+        else:
+            posted_batches.add(row["batch"])
+    for row in db.execute("""SELECT e.*,r.data,m.currency,u.recorded_at undone
+            FROM historical_expense e JOIN bank_row r USING(batch,position)
+            JOIN bank_run m USING(batch) JOIN source_batch b ON b.id=e.batch
+            LEFT JOIN expense_undo u ON u.label=e.id WHERE b.hotel_id=? ORDER BY e.rowid""",(hotel,)):
+        item = transaction(row,batches)
+        item.update(kind="Sales tax" if row["category"] in TAXES else "Historical expense", actor="local-owner", expense_id=row["id"], historical=True)
+        title = "Historical · "+row["category"]
+        events.append(dict(item,title=title,state="Reversed" if row["undone"] else "Labeled",
+                           undo=None if row["undone"] else "expense"))
+        if row["undone"]:
+            events.append(dict(item,title=title+" undone",at=row["undone"],state="Reversed"))
         else:
             posted_batches.add(row["batch"])
     posted_batches.update(transfers.history(db, hotel, batches, events))

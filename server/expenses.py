@@ -1,0 +1,137 @@
+"""Hotel operating expenses. Historical Testing labels never create journal lines."""
+from collections import defaultdict
+import re
+from typing import Literal, get_args
+from uuid import uuid4
+
+from fastapi import HTTPException
+from pydantic import BaseModel
+
+from openings import latest, today
+from transfers import kind
+
+Category = Literal[
+    "Payroll", "Employer payroll taxes & benefits", "Housekeeping supplies",
+    "Linens & laundry", "Breakfast & food", "Repairs & maintenance", "Utilities",
+    "Internet & technology", "Franchise fees", "OTA commissions", "Merchant processing",
+    "Insurance", "Property taxes", "Professional services", "Office & administration",
+    "Contract services", "Marketing", "Bank charges", "Miscellaneous",
+    "Supplies", "Maintenance", "Fees", "Other expense",
+]
+CATEGORIES = get_args(Category)
+SalesTax = Literal["City Sales Tax", "State Sales Tax"]
+TAXES = get_args(SalesTax)
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS historical_expense(
+ id TEXT PRIMARY KEY, batch TEXT NOT NULL, position INTEGER NOT NULL,
+ category TEXT NOT NULL, recorded_at TEXT DEFAULT CURRENT_TIMESTAMP NOT NULL,
+ FOREIGN KEY(batch,position) REFERENCES bank_row(batch,position)
+);
+CREATE TABLE IF NOT EXISTS expense_undo(
+ label TEXT PRIMARY KEY REFERENCES historical_expense(id),
+ recorded_at TEXT DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+CREATE VIEW IF NOT EXISTS active_expense AS
+ SELECT e.* FROM historical_expense e LEFT JOIN expense_undo u ON u.label=e.id WHERE u.label IS NULL;
+"""
+
+
+def protected(row):
+    text = row["kind"]+" "+row["description"]
+    return row.get("possible_card_payment") or row["suggestion"] in ("Payment or transfer", "Card credit") or bool(re.search(
+        r"\b(?:pmt|pymt|pymnt|autopay|auto pay|trnsfr|xfer|cc pay|credit crd|card payoff|"
+        r"credit card pay|card pmt|epay|cardmember|owner draw|owner withdrawal)\b", text, re.I))
+
+
+def attach(db, hotel, rows):
+    # A generic bank debit can still be the other side of a card payment.
+    credits = defaultdict(list)
+    for r in rows:
+        if r["source"]=="Credit card" and int(r["amount"])>0 and r["status"]=="Pending":
+            credits[r["amount"]].append(r)
+    for r in rows:
+        if r["source"]=="Bank" and int(r["amount"])<0 and r["status"]=="Pending":
+            if any(kind(r,c) for c in credits.get(str(-int(r["amount"])), ())):
+                r["possible_card_payment"] = True
+    by_key = {(r["batch"],r["position"]):r for r in rows}
+    for item in db.execute("""SELECT e.*,u.label FROM historical_expense e
+            JOIN source_batch b ON b.id=e.batch LEFT JOIN expense_undo u ON u.label=e.id
+            WHERE b.hotel_id=?""",(hotel,)):
+        r = by_key.get((item["batch"],item["position"]))
+        if r:
+            r["expense_revision"] = r.get("expense_revision",0)+1
+            if not item["label"]:
+                status = "Historical tax" if item["category"] in TAXES else "Historical expense"
+                r.update(status=status, decision=item["category"], expense_id=item["id"])
+
+
+class Label(BaseModel):
+    category: Category | SalesTax
+    revision: int
+
+
+def eligible(r, opening, profile):
+    return (opening and r["status"]=="Pending" and not r.get("loan_review")
+            and r["posted"] < opening["as_of"] and r["posted"] <= today(profile).isoformat()
+            and int(r["amount"]) < 0 and r["currency"]==profile["currency"] and not protected(r))
+
+
+def label(db, profile, row, request):
+    opening = latest(db,profile["id"]).get(row["account_id"])
+    if request.category in TAXES and row["source"] != "Bank":
+        raise HTTPException(409,"Select a bank withdrawal for a sales tax remittance.")
+    if not eligible(row,opening,profile) or request.revision != row.get("expense_revision",0):
+        raise HTTPException(409,"This transaction is no longer available for historical classification.")
+    uid = str(uuid4())
+    db.execute("INSERT INTO historical_expense(id,batch,position,category) VALUES (?,?,?,?)",
+               (uid,row["batch"],row["position"],request.category))
+    return {"id":uid}
+
+
+def undo(db, hotel, uid):
+    if not db.execute("""SELECT 1 FROM active_expense e JOIN source_batch b ON b.id=e.batch
+            WHERE e.id=? AND b.hotel_id=?""",(uid,hotel)).fetchone():
+        raise HTTPException(409,"This historical label is no longer active.")
+    db.execute("INSERT INTO expense_undo(label) VALUES (?)",(uid,))
+    return {"id":uid}
+
+
+def period(db, hotel, through, yearly, daily, testing):
+    start = through.replace(month=1 if yearly else through.month,day=1).isoformat()
+    end = through.isoformat()
+    posted, preview = defaultdict(int), defaultdict(int)
+    cutoff = daily["latest"] if daily else end
+    for r in db.execute("""SELECT b.source,l.code,l.units,l.side,j.effective_date
+            FROM bank_action a JOIN source_batch b ON b.id=a.batch
+            JOIN journal j ON j.hotel_id=b.hotel_id AND j.id=a.entry
+            JOIN journal_line l ON l.hotel_id=j.hotel_id AND l.entry_id=j.id
+            WHERE b.hotel_id=? AND j.effective_date BETWEEN ? AND ? AND l.code LIKE 'expense:%'""",
+            (hotel,start,end)):
+        key = (r["source"], r["code"].removeprefix("expense:"))
+        amount = r["units"] if r["side"]=="debit" else -r["units"]
+        posted[key] += amount
+        if r["effective_date"] <= cutoff:
+            preview[key] += amount
+
+    def result(values, revenue):
+        items = [dict(source=k[0],category=k[1],minor=str(v)) for k,v in sorted(values.items()) if v]
+        total = sum(values.values())
+        return dict(items=items, expenses=str(total) if items else None, revenue=revenue,
+                    profit=str(int(revenue)-total) if revenue is not None and items else None)
+
+    report = result(posted, daily["net"] if daily else None)
+    report.update(days=daily["days"] if daily else 0, preview=None)
+    if testing:
+        labels = db.execute("""SELECT b.source,e.category,json_extract(r.data,'$.amount') amount
+            FROM active_expense e JOIN bank_row r USING(batch,position)
+            JOIN source_batch b ON b.id=e.batch
+            WHERE b.hotel_id=? AND json_extract(r.data,'$.posted') BETWEEN ? AND ?""",
+            (hotel,start,cutoff)).fetchall()
+        labels = [r for r in labels if r["category"] not in TAXES]
+        if labels:
+            for r in labels:
+                preview[r["source"],r["category"]] -= int(r["amount"])
+            revenue = daily["ytd" if yearly else "mtd"]["net"] if daily else None
+            report["preview"] = dict(result(preview,revenue),through=cutoff)
+    return report

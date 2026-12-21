@@ -19,6 +19,18 @@ BusinessOS runs locally for a single hotel. Owners can manage accounts, review i
 
 **Reading balances.** A CSV balance is the institution’s reported amount on the displayed date. It can differ from the ledger while transactions await review. A loan match links evidence without posting principal or interest. A merchant deposit goes to clearing. Record hotel revenue separately to avoid counting a sale twice.
 
+## Hotel expenses and preliminary profit
+
+In **Transactions**, select **Expense review** under **All statuses**. Review the actual payee and purpose of a check or card purchase, choose a category and confirm. A card purchase counts once. Matching its payment moves funds between accounts. Keep owner activity, transfers, loan principal, payroll liabilities and capital purchases out of operating costs.
+
+Open **Dashboard → Expense breakdown and profit calculation** for the selected month or year. Preliminary profit subtracts approved expenses from posted daily SynXis revenue excluding tax. The Hotel revenue tile retains its cumulative report figure. Missing daily reports and unreviewed expenses make profit incomplete. A dash means there is insufficient evidence.
+
+In Testing, labeling a pre-opening purchase only affects the separate estimate. When cumulative revenue is available, the estimate includes confirmed historical and posted costs through the latest report date. Use **Review History** to undo a label or reverse a posting.
+
+## Sales tax remittances
+
+For a bank withdrawal, select **City Sales Tax** or **State Sales Tax** under **Transaction category**. Both reduce cash and the shared SynXis tax payable without changing operating expenses or profit. The classification records which authority received the payment. Historical Testing labels leave balances and estimates unchanged. Review or undo them under **Review history → Sales tax**.
+
 ## Owner withdrawals and contributions
 
 In **Transactions**, open a checking or savings transaction and choose the owner classification. Outflows offer **Owner withdrawal** and inflows offer **Owner contribution**. Pending review flags explicit owner wording and recurring descriptions previously confirmed for the same account and direction. Suggestions never post automatically.

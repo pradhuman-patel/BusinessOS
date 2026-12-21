@@ -447,10 +447,68 @@ export function Dashboard({
     loaded === query &&
     !status &&
     rows.some((a) => ownerFields.some((k) => a[k]));
-  const expenses =
-    loaded === query && !status
-      ? rows.filter((a) => a.expense_minor != null)
-      : [];
+  type Operating = {
+    items: { source: string; category: string; minor: string }[];
+    profit: string | null;
+    expenses: string | null;
+    revenue: string | null;
+  };
+  type Report = Operating & {
+    days: number;
+    preview: (Operating & { through: string }) | null;
+  };
+  const [report, setReport] = useState<{
+    query: string;
+    data: Report | null;
+  }>();
+  useEffect(() => {
+    if (!overview) return;
+    let active = true;
+    setReport(undefined);
+    fetch("/api/imports/operating-result?" + query, { cache: "no-store" })
+      .then((res) => {
+        if (!res.ok) throw Error();
+        return res.json();
+      })
+      .then((data) => {
+        if (active) setReport({ query, data });
+      })
+      .catch(() => {
+        if (active) setReport({ query, data: null });
+      });
+    return () => {
+      active = false;
+    };
+  }, [overview, query]);
+  const result = report?.query === query ? report.data : undefined;
+  const financial = (value?: string | null) =>
+    value == null ? null : format(BigInt(value));
+  function breakdown(data: Operating) {
+    return (
+      <div>
+        {data.items.map((item) => (
+          <div className="cost-line" key={item.source + item.category}>
+            <span>
+              {item.category} · {item.source}
+            </span>
+            <span>{financial(item.minor)}</span>
+          </div>
+        ))}
+        <div className="cost-line">
+          <strong>Operating expenses</strong>
+          <strong>{financial(data.expenses) ?? "—"}</strong>
+        </div>
+        <div className="cost-line">
+          <span>Revenue excluding tax</span>
+          <span>{financial(data.revenue) ?? "—"}</span>
+        </div>
+        <div className="cost-line">
+          <strong>Preliminary profit</strong>
+          <strong>{financial(data.profit) ?? "—"}</strong>
+        </div>
+      </div>
+    );
+  }
   const [reviews, setReviews] = useState<
     Awaited<ReturnType<typeof pendingTransactions>>
   >([]);
@@ -717,22 +775,12 @@ export function Dashboard({
                           "Cash & bank",
                           bank.value === null ? null : amount(bank),
                         ],
-                        [
-                          "Operating expenses",
-                          expenses.length
-                            ? format(
-                                expenses.reduce(
-                                  (sum, a) => sum + BigInt(a.expense_minor!),
-                                  0n,
-                                ),
-                              )
-                            : null,
-                        ],
+                        ["Operating expenses", financial(result?.expenses)],
                         [
                           "Hotel revenue",
                           reported ? format(BigInt(reported.net)) : null,
                         ],
-                        ["Preliminary profit", null],
+                        ["Preliminary profit", financial(result?.profit)],
                       ].map(([label, value]) => (
                         <section key={label}>
                           <div>{label}</div>
@@ -744,6 +792,44 @@ export function Dashboard({
                         </section>
                       ))}
                     </div>
+                  )}
+                  {overview && result === null && (
+                    <p role="alert">Expense report unavailable.</p>
+                  )}
+                  {overview && result && (
+                    <details className="expense-summary" key={query}>
+                      <summary>
+                        Expense breakdown and profit calculation
+                      </summary>
+                      <p>
+                        Posted daily revenue from {result.days} SynXis{" "}
+                        {result.days === 1 ? "report" : "reports"} minus
+                        approved expenses. The Hotel revenue tile uses a
+                        cumulative figure. Missing reports and unreviewed costs
+                        can change profit.
+                      </p>
+                      {breakdown(result)}
+                      {result.preview && (
+                        <>
+                          <h3>
+                            Testing estimate through {result.preview.through}
+                          </h3>
+                          <p>
+                            Uses cumulative SynXis revenue and confirmed costs
+                            including historical labels through the report date.
+                            Excludes card payments. This estimate does not
+                            change the ledger.
+                          </p>
+                          {breakdown(result.preview)}
+                        </>
+                      )}
+                      {result.profit === null && (
+                        <p>
+                          Posted profit needs both approved daily revenue and
+                          expenses.
+                        </p>
+                      )}
+                    </details>
                   )}
                   {overview && ownerActivity && (
                     <section className="coverage balance-summary">

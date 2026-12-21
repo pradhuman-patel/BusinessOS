@@ -2,6 +2,7 @@
 import ledger
 import synxis
 import banking
+import expenses
 import loans
 import csv
 import hashlib
@@ -180,6 +181,12 @@ def import_routes(path, profile_store, start=None):
         with database() as (db, hotel):
             return synxis.summary(db, hotel, through, yearly)
 
+    @router.get("/operating-result")
+    def operating_result(through: date, yearly: bool = False):
+        with database() as (db,hotel):
+            daily = synxis.summary(db, hotel, through, yearly)
+            return expenses.period(db, hotel, through, yearly, daily, start is None)
+
     @router.get("/{batch}")
     def detail(batch: str):
         with database() as (db, hotel):
@@ -212,6 +219,8 @@ def import_routes(path, profile_store, start=None):
                     AND NOT EXISTS (SELECT 1 FROM bank_action v WHERE v.batch=a.batch
                     AND v.position=a.position AND v.decision='Reverse')""",(batch,)).fetchone():
                 reject("Reverse posted activity before withdrawing this source.",409)
+            if db.execute("SELECT 1 FROM active_expense WHERE batch=?", (batch,)).fetchone():
+                reject("Undo historical classifications in Review history first.",409)
             if db.execute("SELECT 1 FROM active_owner WHERE batch=?", (batch,)).fetchone():
                 reject("Undo owner decisions in Review history first.",409)
             if db.execute("SELECT 1 FROM current_matches WHERE hotel=? AND (outgoing=? OR incoming=?)",
