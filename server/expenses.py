@@ -13,7 +13,7 @@ from transfers import kind
 Category = Literal[
     "Payroll", "Employer payroll taxes & benefits", "Housekeeping supplies",
     "Linens & laundry", "Breakfast & food", "Repairs & maintenance", "Utilities",
-    "Internet & technology", "Franchise fees", "OTA commissions", "CLC Commission & Fees", "Merchant processing",
+    "Internet & technology", "Franchise fees", "OTA commissions", "CLC Commission & Fees", "Merchant processing", "Chargebacks",
     "Insurance", "Property taxes", "Professional services", "Office & administration",
     "Contract services", "Marketing", "Bank charges", "Miscellaneous",
     "Supplies", "Maintenance", "Fees", "Other expense",

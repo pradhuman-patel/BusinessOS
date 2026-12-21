@@ -201,3 +201,19 @@ def test_historical_processor_discount(client):
     for pos in (3, 4, 5):
         assert client.post(f"{url}/row/{pos}/historical-expense", json=payload).status_code == 409
     client.post("/api/banking/historical-expenses/" + saved.json()["id"] + "/undo", json={}).raise_for_status()
+
+
+def test_historical_chargeback_category(client):
+    assert "Chargebacks" in client.get("/api/banking/expense-categories").json()
+    bank = account(client)
+    row = imported(client, bank, "02/12/2024,Merchant service MERCH CHBK,-25")
+    url = row + "/historical-expense"
+    payload = dict(category="Chargebacks", revision=0)
+    saved = client.post(url, json=payload)
+    saved.raise_for_status()
+    assert client.post(url, json=payload).status_code == 409
+    report = RESULT + "&yearly=true"
+    assert client.get(report).json()["preview"]["items"] == [
+        dict(source="Bank", category="Chargebacks", minor="2500")]
+    client.post("/api/banking/historical-expenses/" + saved.json()["id"] + "/undo", json={}).raise_for_status()
+    assert client.get(report).json()["preview"] is None
