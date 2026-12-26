@@ -13,3 +13,10 @@ __pycache__/
 .DS_Store
 
 *.egg-info/
+
+# Private financial exports and backup archives
+*.csv
+*.xlsx
+*.pdf
+*.zip
+*.db-*

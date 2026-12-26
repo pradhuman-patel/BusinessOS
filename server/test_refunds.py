@@ -31,6 +31,9 @@ def test_partial_and_full(client):
     assert c.post(sale,json=dict(decision="Reverse")).status_code==409
     second=apply(b,"Partial refund")
     assert c.get(RESULT).json()["expenses"]=="0"
+    net = c.get(RESULT+"&details=true").json()["items"][0]
+    assert net["minor"]=="0"
+    assert sorted(int(t["minor"]) for t in net["transactions"])==[-1500,-1000,2500]
     for url in (first,second):
         c.post(url,json={}).raise_for_status()
         assert c.post(url,json={}).status_code==409
@@ -51,3 +54,5 @@ def test_historical(client):
         c.post(url,json=choice).raise_for_status()
     assert initial==c.get("/api/accounts").json()
     assert c.get(RESULT+"&yearly=true").json()["preview"]["expenses"]=="1500"
+    preview = c.get(RESULT+"&yearly=true&details=true").json()["preview"]
+    assert sorted(int(t["minor"]) for i in preview["items"] for t in i["transactions"])==[-1000,2500]

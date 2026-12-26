@@ -1,6 +1,9 @@
 """Local intake. Only confirmed SynXis reports post at import approval."""
 import ledger
 import synxis
+import settlements
+import desk
+import payouts
 import banking
 import expenses
 import loans
@@ -167,7 +170,7 @@ def import_routes(path, profile_store, start=None):
         with closing(sqlite3.connect(path)) as db, db:
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA foreign_keys=ON")
-            db.executescript(SCHEMA + banking.SCHEMA + ledger.SCHEMA + synxis.SCHEMA)
+            db.executescript(SCHEMA + banking.SCHEMA + ledger.SCHEMA + synxis.SCHEMA + desk.SCHEMA + (settlements.SCHEMA + payouts.SCHEMA if start is None else ""))
             db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
             yield db, hotel["id"]
 
@@ -182,10 +185,10 @@ def import_routes(path, profile_store, start=None):
             return synxis.summary(db, hotel, through, yearly)
 
     @router.get("/operating-result")
-    def operating_result(through: date, yearly: bool = False):
+    def operating_result(through: date, yearly: bool = False, details: bool = False):
         with database() as (db,hotel):
             daily = synxis.summary(db, hotel, through, yearly)
-            return expenses.period(db, hotel, through, yearly, daily, start is None)
+            return expenses.period(db, hotel, through, yearly, daily, start is None, details=details)
 
     @router.get("/{batch}")
     def detail(batch: str):
@@ -219,6 +222,11 @@ def import_routes(path, profile_store, start=None):
                     AND NOT EXISTS (SELECT 1 FROM bank_action v WHERE v.batch=a.batch
                     AND v.position=a.position AND v.decision='Reverse')""",(batch,)).fetchone():
                 reject("Reverse posted activity before withdrawing this source.",409)
+            if db.execute("""SELECT 1 FROM desk_collection c JOIN active_desk e ON c.event=e.id
+                              WHERE c.report=?""",(batch,)).fetchone():
+                reject("Undo the cash collection in Hotel Desk first.",409)
+            settlements.guard(db,batch)
+            loans.guard(db,batch)
             if db.execute("SELECT 1 FROM active_refund WHERE batch=? OR purchase=?", (batch,batch)).fetchone():
                 reject("Undo linked refunds or cashback first.",409)
             if db.execute("SELECT 1 FROM active_expense WHERE batch=?", (batch,)).fetchone():
@@ -350,4 +358,4 @@ def import_routes(path, profile_store, start=None):
                 [(batch,i["position"],i["fingerprint"],json.dumps(i["cells"]),i["status"]) for i in items])
             return summary(db.execute(SUMMARY+" AND b.id=?", (hotel, batch)).fetchone())
 
-    return router, banking.banking(database, path, start)
+    return router, banking.banking(database, path, start), desk.desk(database,book,start is None)

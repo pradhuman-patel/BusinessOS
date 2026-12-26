@@ -4,18 +4,45 @@
 
 BusinessOS runs locally for a single hotel. Owners can manage accounts, review imported transactions and compare bank and lender balances with the ledger.
 
-## Project status · December 20, 2026
+## Start on a Mac
 
-**Working pilot.** January 1, 2027 is the configured production start date. The app supports account setup and transaction review. Complete hotel bookkeeping and month-end close still require work.
+Use Node.js 22.13 or newer and Python 3.12. In the project folder, run the following once for a fresh installation.
 
-| Area | Available today | Remaining work |
-| --- | --- | --- |
-| Accounts and ledger | Hotel profile, configurable accounts, verified opening balances, balanced postings and reversals | Manual transactions, exact category splits and receipt links |
-| Bank and card imports | CSV/XLSX mapping, duplicate review, expense posting, deposit clearing, internal transfers, card payment matching and decision history | Handle credits and finance charges |
-| Loans | CSV payment breakdown, annual totals, principal snapshots and bank matching | Post verified payment splits and resolve uncertain matches |
-| Hotel revenue and deposits | SynXis daily revenue, separate tax liability, occupancy, ADR, room RevPAR and review of existing pending deposits | Reconcile payment records and processor settlements |
-| Dashboard and reporting | Period selection, cash, debt, preliminary posted expenses and CSV differences | Cash counts, statement reconciliation, profit and loss, tax summaries, exports and period close |
-| Data protection | Separate testing and production databases, verified manual backups and safety copies before restore | Arrange protected off-device backups and rehearse recovery |
+```sh
+npm ci --prefix client
+python3.12 -m venv server/.venv
+(cd server && .venv/bin/python -m pip install -r requirements.txt)
+```
+
+Run `npm start` and open [Hotel Desk in Testing](http://127.0.0.1:8000/#desk). Keep the terminal open. Press Control+C to stop. For an existing installation, back up before updating and restart the server to load changes.
+
+This is a single-property finance pilot. Rehearse a full statement period in Testing and verify the results against your records before switching workspaces. Keep the server on this computer.
+
+## Daily routine
+
+- **Start with Hotel Desk → Overview.** Choose the business date. On first use, enter the hotel profile, create the accounts and verify opening balances.
+- **Upload the day's SynXis report.** Preview and approve the figures. Use Review SynXis cash to assign collected cash to the drawer once.
+- **Import posted activity** from each bank, card and lender. Weekly imports can include weekends. Review duplicates and match transfers before categorizing purchases. Confirm loan splits only after checking principal, interest, escrow and fees against the lender.
+- **Record cash purchases** in Cash & receipts. For purchases already imported from a bank or card, use Split expense or attach receipt on the pending transaction instead.
+- **Check balances** against the physical cash count or statement. Investigate differences before locking a month. Use History for desk corrections and Review History for transaction decisions.
+
+## Settle deposits in Testing
+
+Open **Hotel Desk → Settle deposits** and download the CSV template. Use your processor payout detail and keep the header unchanged.
+
+```csv
+reference,processor,deposit_date,business_date,gross,fee
+```
+
+Use Merchant Service or American Express and YYYY-MM-DD dates. Enter one row per payout and business day. Repeat the reference and deposit date for a payout covering several days. Include only fees withheld from that payout. The sum of gross amounts less withheld fees should equal the bank deposit.
+
+Preview the matches, verify the dates and amounts, then confirm the ready group. Check held items against the bank export, daily reports and processor statement. Use the merchant deposit detail for manual review, including CLC remittances. A match links evidence without recording another sale. Settlement confirmation is restricted to Testing.
+
+## Review the month
+
+**Total Cash Flow** shows monthly or yearly checking activity. Actual cash saved equals money in less money out after excluding confirmed internal transfers. Owner withdrawals are already part of money out. Card payments reduce checking cash even though the purchases determine expenses.
+
+In **Hotel Desk**, select the last day of a completed month. Check missing reports, unresolved activity, cash assignments and balance differences. Export the posted results for review. A month lock blocks new journal postings and reversals for that month. It still permits some imports and historical labels. Record a reason when reopening, correct the records, then review again.
 
 **Reading balances.** A CSV balance is the institution’s reported amount on the displayed date. It can differ from the ledger while transactions await review. A loan match links evidence without posting principal or interest. A merchant deposit goes to clearing. Record hotel revenue separately to avoid counting a sale twice.
 
@@ -23,7 +50,7 @@ BusinessOS runs locally for a single hotel. Owners can manage accounts, review i
 
 In **Transactions**, select **Expense review** under **All statuses**. Review the actual payee and purpose of a check or card purchase, choose a category and confirm. A card purchase counts once. Matching its payment moves funds between accounts. Keep owner activity, transfers, loan principal, payroll liabilities and capital purchases out of operating costs.
 
-Open **Dashboard → Expense breakdown and profit calculation** for the selected month or year. Preliminary profit subtracts approved expenses from posted daily SynXis revenue excluding tax. The Hotel revenue tile retains its cumulative report figure. Missing daily reports and unreviewed expenses make profit incomplete. A dash means there is insufficient evidence.
+Open **Expenses & Profit** for the selected month or year. Preliminary profit subtracts approved expenses from posted daily SynXis revenue excluding tax. The Hotel revenue tile retains its cumulative report figure. Missing daily reports and unreviewed expenses make profit incomplete. A dash means there is insufficient evidence.
 
 In Testing, labeling a pre-opening purchase only affects the separate estimate. When cumulative revenue is available, the estimate includes confirmed historical and posted costs through the latest report date. Use **Review History** to undo a label or reverse a posting.
 

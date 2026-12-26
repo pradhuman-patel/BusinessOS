@@ -1,0 +1,116 @@
+.hotel-desk {
+  max-width: 980px;
+  margin: 0 auto;
+}
+.hotel-desk .heading label,
+.desk-tools,
+.desk-split {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.desk-tools {
+  margin-bottom: 12px;
+  gap: 4px;
+}
+.desk-tools button[aria-pressed="false"] {
+  background: white;
+  color: #114978;
+  border: 1px solid var(--edge);
+}
+.desk-tools button:hover {
+  box-shadow: inset 0 -3px #4184be;
+}
+.hotel-desk fieldset {
+  min-width: 0;
+  border: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.hotel-desk fieldset > button,
+.hotel-desk a {
+  justify-self: start;
+}
+.hotel-desk fieldset > .plain,
+.hotel-desk fieldset > a {
+  border-bottom: 1px solid var(--edge);
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  text-align: left;
+  min-height: 44px;
+  padding: 6px;
+}
+.hotel-desk p {
+  margin: 4px 0 8px;
+  line-height: 1.5;
+}
+.hotel-desk form {
+  display: grid;
+  gap: 12px;
+  max-width: 570px;
+  padding: 8px 0;
+}
+.hotel-desk form label:not(.check) {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  color: #243e59;
+  font-size: 14px;
+}
+.hotel-desk form button {
+  justify-self: start;
+}
+.hotel-desk :is(input:not([type="checkbox"]), select) {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  border: 1px solid #9caec3;
+  background: white;
+  color: #143452;
+  border-radius: 5px;
+  padding: 8px;
+}
+.hotel-desk .heading input {
+  width: auto;
+}
+.hotel-desk summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: #075da5;
+  padding: 10px 0;
+}
+.hotel-desk details {
+  border-top: 1px solid var(--edge);
+}
+.desk-list {
+  max-height: 45vh;
+  overflow: auto;
+}
+.desk-split label {
+  flex: 1 0 130px;
+}
+.workspace header .desk-button {
+  background: #e9f2fb;
+  color: #064a86;
+}
+@media (max-width: 700px) {
+  .workspace header {
+    flex-wrap: wrap;
+  }
+  .workspace header .actions {
+    flex-wrap: wrap;
+  }
+  .desk-tools button {
+    flex: 1 0 40%;
+    font-size: 13px;
+    padding-inline: 4px;
+    min-height: 44px;
+  }
+  .hotel-desk .actions {
+    flex-wrap: wrap;
+  }
+}

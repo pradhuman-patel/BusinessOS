@@ -1,6 +1,7 @@
 """Read the original review records, even after a withdrawal or reversal."""
 import json
 import transfers
+import settlements
 from expenses import TAXES, EQUIPMENT
 
 
@@ -135,6 +136,19 @@ def history(db, hotel, active):
             events.append(dict(item,title=title+" undone",state="Reversed",entry=row["reversal"],at=row["undone"]))
         else:
             posted_batches.add(row["batch"])
+    if settlements.enabled(db):
+        for row in settlements.links(db,hotel):
+            days = settlements.details(db,row["id"])
+            item = transaction(row,batches)
+            item.update(kind="Merchant settlement",actor="local-owner",settlement_id=row["id"],
+                        allocations=days,payout=row["reference"],settlement_fee=str(row["fee"]))
+            events.append(dict(item,title="Merchant settlement",state="Undone" if row["undone"] else "Reconciled",
+                               undo=None if row["undone"] else "settlement"))
+            if row["undone"]:
+                events.append(dict(item,title="Settlement undone",at=row["undone"],state="Undone"))
+            else:
+                posted_batches.add(row["batch"])
+                posted_batches.update(d["report"] for d in days)
     posted_batches.update(transfers.history(db, hotel, batches, events))
     for event in events:
         if event["batch"] in posted_batches and event.get("undo") == "withdraw":

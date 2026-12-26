@@ -149,3 +149,24 @@ def match(db, hotel, rows):
                 row.update(loan=event, status="Loan matched", suggestion="Loan payment")
             else:
                 row["loan_review"] = True
+
+
+def posted(db, hotel, rows):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='desk_loan'").fetchone():
+        return
+    index = {(r["batch"],r["position"]):r for r in rows}
+    for link in db.execute("""SELECT l.* FROM desk_loan l JOIN active_desk e ON e.id=l.event
+                              WHERE e.hotel=?""",(hotel,)):
+        row=index.get((link["bank"],link["position"]))
+        if row:
+            row.update(status="Loan posted",decision="Loan payment",loan=json.loads(link["details"]))
+
+
+def guard(db, batch, position=None):
+    from fastapi import HTTPException
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='desk_loan'").fetchone():
+        return
+    if db.execute("""SELECT 1 FROM desk_loan l JOIN active_desk e ON e.id=l.event
+            WHERE (l.bank=? AND (? IS NULL OR l.position=?)) OR (? IS NULL AND l.lender=?)""",
+            (batch,position,position,position,batch)).fetchone():
+        raise HTTPException(409,"Undo the payment in Hotel Desk history first.")

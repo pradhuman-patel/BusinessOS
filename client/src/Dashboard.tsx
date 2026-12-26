@@ -1,7 +1,13 @@
+import { HotelDesk } from "./HotelDesk";
+import { CashFlow } from "./CashFlow";
+import { Profit, loadReport, type OperatingReport } from "./Profit";
 import { DepositList, pendingTransactions } from "./Banking";
 import { HotelStatistics, type PeriodSummary } from "./Synxis";
 import { Imports, pendingImports } from "./Imports";
 function currentPage() {
+  if (location.hash === "#desk") return "Hotel Desk";
+  if (location.hash === "#cash-flow") return "Total Cash Flow";
+  if (location.hash === "#profit") return "Expenses & Profit";
   if (location.hash === "#statistics") return "Statistics";
   if (location.hash === "#accounts") return "Accounts";
   if (
@@ -16,6 +22,8 @@ import { OpeningFields, money, localDay, type Opening } from "./Opening";
 import { useEffect, useState, useRef, type FormEvent } from "react";
 import {
   ChartNoAxesCombined,
+  ReceiptText,
+  Banknote,
   ArrowLeftRight,
   Archive,
   Building2,
@@ -78,6 +86,8 @@ const navigation = [
   ["Transactions", ArrowLeftRight],
   ["Accounts", Landmark],
   ["Statistics", ChartNoAxesCombined],
+  ["Expenses & Profit", ReceiptText],
+  ["Total Cash Flow", Banknote],
 ] as const;
 const owed = (kind: Kind) => kind === "Loan" || kind === "Credit card";
 
@@ -332,7 +342,9 @@ export function Dashboard({
       });
   const overview = page === "Dashboard";
   const statistics = page === "Statistics";
-  const hasPeriod = overview || statistics;
+  const profitPage = page === "Expenses & Profit";
+  const cashPage = page === "Total Cash Flow";
+  const hasPeriod = overview || statistics || profitPage || cashPage;
   const cutoff =
     hasPeriod && offset
       ? yearly
@@ -343,7 +355,7 @@ export function Dashboard({
   const [daily, setDaily] = useState<PeriodSummary | null>();
   const [dailyError, setDailyError] = useState(false);
   useEffect(() => {
-    if (!hasPeriod) return;
+    if (!hasPeriod || cashPage) return;
     let active = true;
     setDaily(undefined);
     setDailyError(false);
@@ -361,7 +373,7 @@ export function Dashboard({
     return () => {
       active = false;
     };
-  }, [hasPeriod, query]);
+  }, [hasPeriod, cashPage, query]);
   const reported = yearly ? daily?.ytd : daily?.mtd;
   const request = useRef(0);
   const [loaded, setLoaded] = useState("");
@@ -447,68 +459,29 @@ export function Dashboard({
     loaded === query &&
     !status &&
     rows.some((a) => ownerFields.some((k) => a[k]));
-  type Operating = {
-    items: { source: string; category: string; minor: string }[];
-    profit: string | null;
-    expenses: string | null;
-    revenue: string | null;
-  };
-  type Report = Operating & {
-    days: number;
-    preview: (Operating & { through: string }) | null;
-  };
+  const reportQuery = query + (profitPage ? "&details=true" : "");
   const [report, setReport] = useState<{
     query: string;
-    data: Report | null;
+    data: OperatingReport | null;
   }>();
   useEffect(() => {
-    if (!overview) return;
+    if (!overview && !profitPage) return;
     let active = true;
     setReport(undefined);
-    fetch("/api/imports/operating-result?" + query, { cache: "no-store" })
-      .then((res) => {
-        if (!res.ok) throw Error();
-        return res.json();
-      })
+    loadReport(reportQuery, profitPage, cutoff, yearly)
       .then((data) => {
-        if (active) setReport({ query, data });
+        if (active) setReport({ query: reportQuery, data });
       })
       .catch(() => {
-        if (active) setReport({ query, data: null });
+        if (active) setReport({ query: reportQuery, data: null });
       });
     return () => {
       active = false;
     };
-  }, [overview, query]);
-  const result = report?.query === query ? report.data : undefined;
+  }, [overview, profitPage, reportQuery, cutoff, yearly]);
+  const result = report?.query === reportQuery ? report.data : undefined;
   const financial = (value?: string | null) =>
     value == null ? null : format(BigInt(value));
-  function breakdown(data: Operating) {
-    return (
-      <div>
-        {data.items.map((item) => (
-          <div className="cost-line" key={item.source + item.category}>
-            <span>
-              {item.category} · {item.source}
-            </span>
-            <span>{financial(item.minor)}</span>
-          </div>
-        ))}
-        <div className="cost-line">
-          <strong>Operating expenses</strong>
-          <strong>{financial(data.expenses) ?? "—"}</strong>
-        </div>
-        <div className="cost-line">
-          <span>Revenue excluding tax</span>
-          <span>{financial(data.revenue) ?? "—"}</span>
-        </div>
-        <div className="cost-line">
-          <strong>Preliminary profit</strong>
-          <strong>{financial(data.profit) ?? "—"}</strong>
-        </div>
-      </div>
-    );
-  }
   const [reviews, setReviews] = useState<
     Awaited<ReturnType<typeof pendingTransactions>>
   >([]);
@@ -636,7 +609,13 @@ export function Dashboard({
                 aria-current={page === label ? "page" : undefined}
                 onClick={() =>
                   (location.hash =
-                    label === "Transactions" ? "pending" : label.toLowerCase())
+                    label === "Transactions"
+                      ? "pending"
+                      : label === "Expenses & Profit"
+                        ? "profit"
+                        : label === "Total Cash Flow"
+                          ? "cash-flow"
+                          : label.toLowerCase())
                 }
               >
                 <Icon size={19} />
@@ -663,6 +642,13 @@ export function Dashboard({
           </div>
           <div className="actions">
             <button
+              className="desk-button"
+              aria-current={page === "Hotel Desk" ? "page" : undefined}
+              onClick={() => (location.hash = "desk")}
+            >
+              Hotel Desk
+            </button>
+            <button
               onClick={() => (location.hash = "upload")}
               aria-label="Upload"
               className="upload-link"
@@ -686,7 +672,9 @@ export function Dashboard({
           </div>
         </header>
         <main>
-          {page === "Transactions" ? (
+          {page === "Hotel Desk" ? (
+            <HotelDesk hotel={hotel} />
+          ) : page === "Transactions" ? (
             <Imports
               timezone={hotel.timezone}
               key={route}
@@ -758,7 +746,17 @@ export function Dashboard({
                   addButton
                 )}
               </div>
-              {statistics ? (
+              {cashPage ? (
+                <CashFlow
+                  accounts={rows}
+                  status={status || (loaded !== query ? "Loading" : "")}
+                  cutoff={cutoff}
+                  yearly={yearly}
+                  currency={hotel.currency}
+                />
+              ) : profitPage ? (
+                <Profit report={result} currency={hotel.currency} />
+              ) : statistics ? (
                 <HotelStatistics
                   summary={daily}
                   reported={reported}
@@ -795,41 +793,6 @@ export function Dashboard({
                   )}
                   {overview && result === null && (
                     <p role="alert">Expense report unavailable.</p>
-                  )}
-                  {overview && result && (
-                    <details className="expense-summary" key={query}>
-                      <summary>
-                        Expense breakdown and profit calculation
-                      </summary>
-                      <p>
-                        Posted daily revenue from {result.days} SynXis{" "}
-                        {result.days === 1 ? "report" : "reports"} minus
-                        approved expenses. The Hotel revenue tile uses a
-                        cumulative figure. Missing reports and unreviewed costs
-                        can change profit.
-                      </p>
-                      {breakdown(result)}
-                      {result.preview && (
-                        <>
-                          <h3>
-                            Testing estimate through {result.preview.through}
-                          </h3>
-                          <p>
-                            Uses cumulative SynXis revenue and confirmed costs
-                            including historical labels through the report date.
-                            Excludes card payments. This estimate does not
-                            change the ledger.
-                          </p>
-                          {breakdown(result.preview)}
-                        </>
-                      )}
-                      {result.profit === null && (
-                        <p>
-                          Posted profit needs both approved daily revenue and
-                          expenses.
-                        </p>
-                      )}
-                    </details>
                   )}
                   {overview && ownerActivity && (
                     <section className="coverage balance-summary">

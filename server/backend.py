@@ -88,6 +88,8 @@ def create_app(path: Path, *, production=False):
     @api.exception_handler(sqlite3.Error)
     @api.exception_handler(OSError)
     async def storage_error(request: Request, exc: Exception):
+        if str(exc)=="Journal month locked":
+            return JSONResponse({"detail":"Journal month locked. Reopen it in Hotel Desk first."},status_code=409)
         return JSONResponse({"detail": "Local storage unavailable"}, status_code=503)
 
     def profile_store(profile=None):

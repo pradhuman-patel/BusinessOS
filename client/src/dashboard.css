@@ -392,7 +392,11 @@ dialog::backdrop {
   color: #894015;
   font-weight: 600;
 }
-@media (max-width: 940px) {
+@media (min-width: 1241px) {
+  .rail { gap: 16px; }
+  .rail nav button { padding-inline: 9px; }
+}
+@media (max-width: 1240px) {
   .rail {
     display: grid;
     grid-template-columns: 1fr auto;
@@ -610,25 +614,66 @@ dialog::backdrop {
   }
 }
 
+
+.profit-mode { width: fit-content; margin-bottom: var(--gap); }
+.profit-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  align-items: start;
+  gap: var(--gap);
+}
 .expense-summary {
-  margin-bottom: var(--gap);
-  padding: 0 16px;
+  padding: 0 var(--inset);
   background: white;
   border: 1px solid var(--edge);
   border-radius: 5px;
 }
-.expense-summary summary {
-  padding-block: 13px;
-  cursor: pointer;
-  font-weight: 600;
-}
+.expense-summary h2 { margin: 14px 0; }
 .expense-summary p { margin: 0 0 12px; }
-.expense-summary h3 { margin: 14px 0 6px; }
+.expense-summary .cost-line + p { margin-top: 8px; }
+.expense-summary summary { cursor: pointer; list-style: none; }
+.expense-summary summary::-webkit-details-marker { display: none; }
+.expense-summary summary:hover { background: #f3f7fc; }
+.expense-summary summary span:first-child { display:flex; gap: 6px; align-items:center; }
+.expense-summary summary svg { flex:none; color:#075da5; }
+.expense-summary details[open] svg { transform:rotate(90deg); }
 .cost-line {
   display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
+  min-height: 44px;
   padding: 8px 0;
   border-top: 1px solid var(--edge);
   font-variant-numeric: tabular-nums;
+}
+.cost-line > :last-child { text-align:right; white-space:nowrap; }
+.expense-rows { width:100%; border-collapse:collapse; font-size:13px; font-variant-numeric:tabular-nums; }
+.expense-rows :is(th,td) { text-align:left; padding:9px 6px; border-top:1px solid var(--edge); vertical-align:top; }
+.expense-rows th { background:#edf5ff; color:#093e73; }
+.expense-rows tr:nth-child(even) { background:#f7f9fc; }
+.expense-rows :is(th,td):last-child { text-align:right; white-space:nowrap; }
+.expense-rows td:first-child { white-space:nowrap; }
+.expense-rows td:nth-child(3) { min-width:7em; }
+@media (max-width: 540px) {
+  .expense-rows thead { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; }
+  .expense-rows tbody tr { display:grid; grid-template-columns:minmax(0,1fr) auto; padding:8px 0; border-top:1px solid var(--edge); }
+  .expense-rows tbody td { border:0; padding:2px 4px; }
+  .expense-rows td:first-child { grid-row:2; grid-column:1; color:#455b74; }
+  .expense-rows td:nth-child(2) { grid-column:1/-1; }
+  .expense-rows td:nth-child(3) { grid-row:2; grid-column:2; text-align:right; color:#455b74; max-width:12em; }
+  .expense-rows td:last-child { grid-row:3; grid-column:1/-1; font-weight:600; }
+}
+.profit-net { color:#093e73; background:#edf5ff; }
+@media (max-width: 840px) {
+  .profit-layout { grid-template-columns:minmax(0,1fr); }
+}
+@media (max-width: 540px) {
+  .rail nav { flex-wrap: wrap; }
+  .rail nav button { flex: 1 0 30%; }
+}
+
+@media (min-width: 541px) and (max-width: 940px) {
+  .rail nav { flex-wrap:wrap; }
+  .rail nav button { flex:1 0 30%; padding-inline:4px; }
 }

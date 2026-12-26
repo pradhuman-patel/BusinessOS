@@ -1,6 +1,7 @@
 """Hotel operating expenses. Historical Testing labels never create journal lines."""
 from collections import defaultdict
 import re
+import base64
 from typing import Literal, get_args
 from uuid import uuid4
 
@@ -14,7 +15,7 @@ Category = Literal[
     "Payroll", "Employer payroll taxes & benefits", "Housekeeping supplies",
     "Linens & laundry", "Breakfast & food", "Repairs & maintenance", "Utilities",
     "Internet & technology", "Franchise fees", "OTA commissions", "CLC Commission & Fees", "Merchant processing", "Chargebacks",
-    "Insurance", "Property taxes", "Professional services", "Office & administration",
+    "Accounting & Professional Services", "Card finance charges", "Insurance", "Property taxes", "Professional services", "Office & administration",
     "Contract services", "Marketing", "Bank charges", "Miscellaneous",
     "Supplies", "Maintenance", "Fees", "Other expense",
 ]
@@ -121,45 +122,84 @@ def undo(db, hotel, uid):
     return {"id":uid}
 
 
-def period(db, hotel, through, yearly, daily, testing):
+def period(db, hotel, through, yearly, daily, testing, *, details=False):
     start = through.replace(month=1 if yearly else through.month,day=1).isoformat()
     end = through.isoformat()
     posted, preview = defaultdict(int), defaultdict(int)
     cutoff = daily["latest"] if daily else end
-    for r in db.execute("""SELECT b.source,l.code,l.units,l.side,j.effective_date
+    posted_rows, preview_rows = defaultdict(dict), defaultdict(dict)
+
+    def add(values, rows, key, row, amount):
+        values[key] += amount
+        if details:
+            # A reversal offsets its own bank row, never another identical purchase.
+            uid = (row["batch"], row["position"])
+            group = rows[key]
+            amount += group[uid]["minor"] if uid in group else 0
+            if amount:
+                group[uid] = dict(date=row["day"], description=row["description"],
+                                  account=row["account_name"], minor=amount)
+            else:
+                group.pop(uid, None)
+
+    for r in db.execute("""SELECT b.source,l.code,l.units,l.side,j.effective_date day,
+            a.batch,a.position,b.account_name,json_extract(r.data,'$.description') description
             FROM bank_action a JOIN source_batch b ON b.id=a.batch
+            JOIN bank_row r ON r.batch=a.batch AND r.position=a.position
             JOIN journal j ON j.hotel_id=b.hotel_id AND j.id=a.entry
             JOIN journal_line l ON l.hotel_id=j.hotel_id AND l.entry_id=j.id
             WHERE b.hotel_id=? AND j.effective_date BETWEEN ? AND ? AND l.code LIKE 'expense:%'""",
             (hotel,start,end)):
         key = (r["source"], r["code"].removeprefix("expense:"))
         amount = r["units"] if r["side"]=="debit" else -r["units"]
-        posted[key] += amount
-        if r["effective_date"] <= cutoff:
-            preview[key] += amount
+        add(posted, posted_rows, key, r, amount)
+        if testing and r["day"] <= cutoff:
+            add(preview, preview_rows, key, r, amount)
+
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='active_desk'").fetchone():
+        for r in db.execute("""SELECT e.id batch,l.position,e.day,e.note description,e.kind,
+                (SELECT name FROM account_revision WHERE hotel_id=e.hotel AND id=e.account
+                 ORDER BY version DESC LIMIT 1) account_name,l.code,l.units
+                FROM active_desk e JOIN journal_line l ON l.entry_id=e.entry AND l.hotel_id=e.hotel
+                WHERE e.hotel=? AND e.day BETWEEN ? AND ? AND l.code LIKE 'expense:%'""",(hotel,start,end)):
+            key=("Bank" if r["kind"]=="Loan payment" else "Cash",r["code"].removeprefix("expense:"))
+            add(posted,posted_rows,key,r,r["units"])
+            if testing and r["day"]<=cutoff:
+                add(preview,preview_rows,key,r,r["units"])
 
     historical_returns=False
-    for r in db.execute("""SELECT f.category,f.entry,json_extract(r.data,'$.posted') day,
+    for r in db.execute("""SELECT f.category,f.entry,f.batch,f.position,b.account_name,
+            json_extract(r.data,'$.description') description,json_extract(r.data,'$.posted') day,
             json_extract(r.data,'$.amount') amount FROM active_refund f JOIN bank_row r USING(batch,position)
+            JOIN source_batch b ON b.id=f.batch
             WHERE f.hotel=? AND f.mode!='Cashback' AND json_extract(r.data,'$.posted') BETWEEN ? AND ?""",
             (hotel,start,end)):
         key=("Credit card",r["category"])
         if r["entry"]:
-            posted[key]-=int(r["amount"])
+            add(posted, posted_rows, key, r, -int(r["amount"]))
         if testing and r["day"]<=cutoff:
-            preview[key]-=int(r["amount"])
+            add(preview, preview_rows, key, r, -int(r["amount"]))
             historical_returns |= not r["entry"]
 
-    def result(values, revenue):
-        items = [dict(source=k[0],category=k[1],minor=str(v)) for k,v in sorted(values.items()) if v]
+    def result(values, rows, revenue):
+        items = []
+        for k, v in sorted(values.items()):
+            if not v and not rows.get(k):
+                continue
+            item = dict(source=k[0], category=k[1], minor=str(v))
+            if details:
+                item["transactions"] = [dict(t, minor=str(t["minor"])) for t in rows[k].values()]
+            items.append(item)
         total = sum(values.values())
         return dict(items=items, expenses=str(total) if values else None, revenue=revenue,
                     profit=str(int(revenue)-total) if revenue is not None and values else None)
 
-    report = result(posted, daily["net"] if daily else None)
+    report = result(posted, posted_rows, daily["net"] if daily else None)
     report.update(days=daily["days"] if daily else 0, preview=None)
     if testing:
-        labels = db.execute("""SELECT b.source,e.category,json_extract(r.data,'$.amount') amount
+        labels = db.execute("""SELECT b.source,e.category,e.batch,e.position,b.account_name,
+            json_extract(r.data,'$.posted') day,json_extract(r.data,'$.description') description,
+            json_extract(r.data,'$.amount') amount
             FROM active_expense e JOIN bank_row r USING(batch,position)
             JOIN source_batch b ON b.id=e.batch
             WHERE b.hotel_id=? AND json_extract(r.data,'$.posted') BETWEEN ? AND ?""",
@@ -167,7 +207,19 @@ def period(db, hotel, through, yearly, daily, testing):
         labels = [r for r in labels if r["category"] not in TAXES + EQUIPMENT]
         if labels or historical_returns:
             for r in labels:
-                preview[r["source"],r["category"]] -= int(r["amount"])
+                add(preview, preview_rows, (r["source"],r["category"]), r, -int(r["amount"]))
             revenue = daily["ytd" if yearly else "mtd"]["net"] if daily else None
-            report["preview"] = dict(result(preview,revenue),through=cutoff)
+            report["preview"] = dict(result(preview,preview_rows,revenue),through=cutoff)
     return report
+
+def receipt(data):
+    try:
+        prefix, encoded=data.split(",",1)
+        mime=prefix.removeprefix("data:").removesuffix(";base64")
+        raw=base64.b64decode(encoded,validate=True)
+        if any(mime==m and raw.startswith(mark) for m,mark in
+               [("image/png",b"\x89PNG"),("image/jpeg",b"\xff\xd8"),("application/pdf",b"%PDF-")]):
+            return raw,mime
+    except ValueError:
+        pass
+    raise HTTPException(422,"Choose a valid PDF, PNG or JPEG receipt.")

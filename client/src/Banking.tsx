@@ -1,3 +1,4 @@
+import { fileUrl } from "./receipt";
 import { useEffect, useRef, useState } from "react";
 import { Input } from "./components/ui/input";
 import { money } from "./Opening";
@@ -13,6 +14,14 @@ type Credit = {
   sale_row?: number;
 };
 type Row = {
+  split?: Record<string, string>;
+  receipt?: boolean;
+  processor?: string;
+  settlement_id?: string;
+  settlement_revision?: number;
+  payout?: string;
+  settlement_fee?: string;
+  allocations?: { day: string; filename: string; gross: string }[];
   refund_id?: string;
   refund_for?: string;
   refunded?: string;
@@ -307,13 +316,16 @@ function Rows({
       !r.owner_suggested &&
       BigInt(r.amount) < 0n);
   const reviewCount = select ? rows.filter(reviewExpense).length : 0;
+  const deposits = rows.filter((r) => r.processor && !r.settlement_id);
   const filtered = rows.filter(
     (r) =>
       (!account || r.account_id === account) &&
       (!status ||
-        (status === "expense-review"
-          ? reviewExpense(r)
-          : r.status === status)) &&
+        (status === "settlement-review"
+          ? !!r.processor && !r.settlement_id
+          : status === "expense-review"
+            ? reviewExpense(r)
+            : r.status === status)) &&
       (!flow || (r.amount && (BigInt(r.amount) > 0 ? "in" : "out") === flow)) &&
       [
         r.description,
@@ -379,8 +391,16 @@ function Rows({
               Expense review ({reviewCount})
             </option>
           )}
+          {select &&
+            (deposits.length > 0 || status === "settlement-review") && (
+              <option value="settlement-review">
+                Merchant deposits ({deposits.length})
+              </option>
+            )}
           {Array.from(new Set([...rows.map((r) => r.status), status]))
-            .filter((s) => s && s !== "expense-review")
+            .filter(
+              (s) => s && s !== "expense-review" && s !== "settlement-review",
+            )
             .map((s) => (
               <option key={s} value={s}>
                 {s} ({rows.filter((r) => r.status === s).length})
@@ -388,6 +408,13 @@ function Rows({
             ))}
         </select>
       </div>
+      {status === "settlement-review" && (
+        <p>
+          Unmatched deposits ·{" "}
+          {fmt(filtered.reduce((sum, r) => sum + BigInt(r.amount), 0n))}. Select
+          a deposit to review settlement evidence.
+        </p>
+      )}
       {!filtered.length && <p>No transactions match those filters.</p>}
       <div className="line">
         <p>
@@ -457,9 +484,11 @@ function Rows({
             <span>
               {r.owner_suggested
                 ? r.owner_option + "?"
-                : r.owner_id || r.expense_id
-                  ? r.decision
-                  : r.status}
+                : r.processor && !r.settlement_id
+                  ? "Awaiting settlement"
+                  : r.owner_id || r.expense_id
+                    ? r.decision
+                    : r.status}
             </span>
           </>
         );
@@ -796,6 +825,201 @@ export function Activity({
     </section>
   );
 }
+type ReportDay = {
+  batch: string;
+  day: string;
+  filename: string;
+  total: string;
+  remaining: string;
+};
+function Settlement({
+  row,
+  path,
+  done,
+}: {
+  row: Row;
+  path: string;
+  done: (message: string) => void;
+}) {
+  const [reports, setReports] = useState<ReportDay[]>();
+  const [values, change] = useState<Record<string, string>>({});
+  const [fee, setFee] = useState("0");
+  const [reference, setReference] = useState("");
+  const [confirmed, confirm] = useState(false);
+  const { run, busy, error } = useTask();
+  const fmt = money(row.currency);
+  const route = path + "/settlement";
+  useEffect(() => {
+    if (row.processor !== "CLC" && !row.settlement_id)
+      void run(async () => setReports(await api<ReportDay[]>(route)));
+  }, [route]);
+  if (row.settlement_id)
+    return (
+      <div className="comparison">
+        <h3>Reconciled · {row.payout}</h3>
+        {row.allocations?.map((a) => (
+          <p key={a.day}>
+            {a.day} · {a.filename} · {fmt(BigInt(a.gross))}
+          </p>
+        ))}
+        <p>
+          Withheld fees {fmt(BigInt(row.settlement_fee!))}. Undo in Review
+          history.
+        </p>
+      </div>
+    );
+  if (row.processor === "CLC")
+    return (
+      <p>
+        CLC direct billing requires remittance and invoice details. This deposit
+        is excluded from card payment matching.
+      </p>
+    );
+  if (!reports)
+    return (
+      <p role={error ? "alert" : "status"}>
+        {error || "Checking SynXis payments…"}
+      </p>
+    );
+  if (!reports.length)
+    return (
+      <p>
+        No unallocated SynXis card payments on or before this deposit. Check
+        daily report coverage and the processor statement.
+      </p>
+    );
+  const digits =
+    new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency: row.currency,
+    }).resolvedOptions().maximumFractionDigits ?? 2;
+  function units(value: string) {
+    const [whole, decimal = ""] = value.split(".");
+    if (!/^\d{1,18}(\.\d+)?$/.test(value) || decimal.length > digits)
+      return -1n;
+    return BigInt(whole + decimal.padEnd(digits, "0"));
+  }
+  const chosen = reports.filter((d) => d.batch in values);
+  const allocations = Object.fromEntries(
+    chosen.map((d) => [d.batch, units(values[d.batch]).toString()]),
+  );
+  const net =
+    chosen.reduce((sum, d) => sum + units(values[d.batch]), 0n) - units(fee);
+  const valid =
+    units(fee) >= 0n &&
+    chosen.every(
+      (d) =>
+        units(values[d.batch]) > 0n &&
+        units(values[d.batch]) <= BigInt(d.remaining),
+    );
+  const difference = BigInt(row.amount) - net;
+  const eligible =
+    valid && difference === 0n && confirmed && reference.trim() !== "";
+  return (
+    <form
+      className="comparison"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (eligible)
+          void run(async () => {
+            await api(route, {
+              reference,
+              confirmed,
+              revision: row.settlement_revision ?? 0,
+              fee: units(fee).toString(),
+              allocations,
+            });
+            done("Settlement linked. Revenue and balances unchanged.");
+          });
+      }}
+    >
+      <h3>{row.processor} · SynXis card payments</h3>
+      <p>
+        Use the processor statement to select business dates and enter gross
+        amounts. A daily total alone cannot verify a payout.
+      </p>
+      <label>
+        Business date
+        <select
+          value=""
+          onChange={(e) => change({ ...values, [e.target.value]: "0" })}
+        >
+          <option disabled value="">
+            Add a report
+          </option>
+          {reports.map((d) => (
+            <option key={d.batch} value={d.batch} disabled={d.batch in values}>
+              {d.day} · {fmt(BigInt(d.remaining))} available
+              {d.remaining === row.amount ? " · Exact amount" : ""}
+            </option>
+          ))}
+        </select>
+      </label>
+      {chosen.map((d) => (
+        <div key={d.batch}>
+          <label>
+            {d.day} · {d.filename} · {fmt(BigInt(d.remaining))} of{" "}
+            {fmt(BigInt(d.total))} available
+            <Input
+              inputMode="decimal"
+              required
+              value={values[d.batch]}
+              onChange={(e) => change({ ...values, [d.batch]: e.target.value })}
+            />
+          </label>
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => {
+              const next = { ...values };
+              delete next[d.batch];
+              change(next);
+            }}
+          >
+            Remove {d.day}
+          </button>
+        </div>
+      ))}
+      <label>
+        Fees withheld from this payout
+        <Input
+          inputMode="decimal"
+          required
+          value={fee}
+          onChange={(e) => setFee(e.target.value)}
+        />
+      </label>
+      <p role="status">
+        {valid
+          ? "Difference after fees · " + fmt(difference)
+          : "Check the amounts and available payments."}
+      </p>
+      <label>
+        Processor payout reference
+        <Input
+          required
+          maxLength={100}
+          value={reference}
+          onChange={(e) => setReference(e.target.value)}
+        />
+      </label>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={confirmed}
+          onChange={(e) => confirm(e.target.checked)}
+        />{" "}
+        I verified these amounts and dates against the processor statement.
+      </label>
+      <p>This link creates no revenue, expense or balance entry.</p>
+      <button disabled={!eligible || busy}>
+        {busy ? "Saving…" : "Confirm settlement"}
+      </button>
+      {error && <p role="alert">{error}</p>}
+    </form>
+  );
+}
+
 function Review({
   related,
   row: r,
@@ -953,7 +1177,9 @@ function Review({
               r.partner +
               ". Undo both sides from Review history."
             : r.loan
-              ? "Automatic loan match. No ledger entry created."
+              ? r.status === "Loan posted"
+                ? "Posted. Undo in Hotel Desk history."
+                : "Matched only. Review current payments in Hotel Desk."
               : !account
                 ? "Account is archived or unavailable."
                 : posted
@@ -1128,6 +1354,16 @@ function Review({
           ) : null,
         )}
       </dl>
+      {r.receipt && (
+        <a href={"/api/banking" + path + "/receipt"}>Download receipt</a>
+      )}
+      {r.split &&
+        Object.entries(r.split).map(([label, value]) => (
+          <p key={label}>
+            {label} · {fmt(BigInt(value))}
+          </p>
+        ))}
+      {r.processor && <Settlement row={r} path={path} done={done} />}
       {creditError && (
         <p role="alert">
           Unable to check card credits. Reopen this transaction to retry.
@@ -1416,7 +1652,9 @@ function Review({
           </div>
         </form>
       )}
-      {credits.length > 0 ||
+      {r.settlement_id ||
+      (r.processor && r.status === "Before opening") ||
+      credits.length > 0 ||
       internal ||
       owner ||
       resolving ||
@@ -1430,6 +1668,7 @@ function Review({
         <form
           onSubmit={(e) => {
             e.preventDefault();
+            const form = new FormData(e.currentTarget);
             void run(async () => {
               if (r.expense_label) {
                 await api(path + "/historical-expense", {
@@ -1443,7 +1682,17 @@ function Review({
                 );
                 return;
               }
+              const receipt = form.get("receipt") as File;
+              if (!!form.get("extraCategory") !== !!form.get("extraAmount"))
+                throw Error("Enter both the second category and its amount.");
               await api("/" + r.batch + "/row/" + r.position, {
+                receipt: receipt?.size ? await fileUrl(receipt) : undefined,
+                split: form.get("extraCategory")
+                  ? {
+                      category: form.get("extraCategory"),
+                      amount: form.get("extraAmount"),
+                    }
+                  : undefined,
                 decision,
                 distinct,
                 pending_id: match || undefined,
@@ -1529,6 +1778,37 @@ function Review({
                   )}
                 </>
               )}
+              {!deposit &&
+                !r.expense_label &&
+                categories.includes(category) && (
+                  <details key={category}>
+                    <summary>Split expense or attach receipt</summary>
+                    <p>The remaining amount goes to {category}.</p>
+                    <label>
+                      Second category
+                      <select name="extraCategory">
+                        <option value="">No split</option>
+                        {categories
+                          .filter((c) => c !== category)
+                          .map((c) => (
+                            <option key={c}>{c}</option>
+                          ))}
+                      </select>
+                    </label>
+                    <label>
+                      Amount for second category
+                      <Input name="extraAmount" inputMode="decimal" />
+                    </label>
+                    <label>
+                      Receipt (optional)
+                      <input
+                        type="file"
+                        name="receipt"
+                        accept="image/jpeg,image/png,application/pdf"
+                      />
+                    </label>
+                  </details>
+                )}
               <label className="check">
                 <input key={category} type="checkbox" required />I verified this{" "}
                 {asset

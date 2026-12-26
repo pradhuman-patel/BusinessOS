@@ -95,6 +95,13 @@ def attach(db, hotel, accounts, through, yearly=False):
                 (hotel["id"],through.replace(month=1 if yearly else through.month,day=1).isoformat(),through.isoformat())):
             key=item["account_id"]
             expenses[key]=expenses.get(key,0)-int(item["amount"])
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='active_desk'").fetchone():
+        for item in db.execute("""SELECT e.account,l.units FROM active_desk e
+                JOIN journal_line l ON l.hotel_id=e.hotel AND l.entry_id=e.entry
+                WHERE e.hotel=? AND e.day BETWEEN ? AND ? AND l.code LIKE 'expense:%'""",
+                (hotel["id"],through.replace(month=1 if yearly else through.month,day=1).isoformat(),through.isoformat())):
+            key=item["account"]
+            expenses[key]=expenses.get(key,0)+item["units"]
     owner_totals = {}
     if db.execute("SELECT 1 FROM sqlite_master WHERE name='active_owner'").fetchone():
         for item in db.execute("""SELECT b.account_id, l.side, l.units FROM active_owner d

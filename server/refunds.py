@@ -82,7 +82,7 @@ def options(db,profile,rows,target,testing):
     sales=[s for s in rows if s["account_id"]==r["account_id"] and s["currency"]==r["currency"]
            and s["source"]=="Credit card" and merchant(s)==merchant(r)]
     for s in sales:
-        if (s["status"]!=("Historical expense" if historical else "Posted")
+        if (s.get("split") or s["status"]!=("Historical expense" if historical else "Posted")
                 or s["posted"]>r["posted"] or int(s["amount"])>=0
                 or s["decision"].startswith("FF&E") or s["decision"] in ("City Sales Tax","State Sales Tax")):
             continue

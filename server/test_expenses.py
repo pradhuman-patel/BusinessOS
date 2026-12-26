@@ -217,3 +217,43 @@ def test_historical_chargeback_category(client):
         dict(source="Bank", category="Chargebacks", minor="2500")]
     client.post("/api/banking/historical-expenses/" + saved.json()["id"] + "/undo", json={}).raise_for_status()
     assert client.get(report).json()["preview"] is None
+
+
+def test_expense_transaction_breakdown(client):
+    c = client
+    bank, card = account(c), account(c, "Credit card")
+    check = imported(c, bank, "03/02/2024,Vendor check,-15")
+    sale = imported(c, card, "03/03/2024,Shop,-20", True)
+    old = imported(c, bank, "02/20/2024,Prior vendor,-10")
+    for url in (check, sale):
+        c.post(url, json={"decision":"Supplies"}).raise_for_status()
+    c.post(old+"/historical-expense",json=dict(category="Supplies",revision=0)).raise_for_status()
+    assert all("transactions" not in i for i in c.get(RESULT).json()["items"])
+    detailed = RESULT+"&details=true"
+    monthly = c.get(detailed).json()
+    assert monthly["preview"] is None
+    assert monthly["items"][0]["transactions"] == [
+        dict(date="2024-03-02", description="Vendor check", account=bank, minor="1500")]
+    annual = c.get(detailed+"&yearly=true").json()
+    assert annual["preview"]["expenses"]=="4500"
+    assert annual["expenses"]=="3500"
+    assert sum(len(i["transactions"]) for i in annual["preview"]["items"])==3
+    c.post(check,json={"decision":"Reverse"}).raise_for_status()
+    assert c.get(detailed).json()["items"] == [monthly["items"][1]]
+
+
+def test_breakdown_respects_testing_report_cutoff(client):
+    c = client
+    raw = pdf()
+    send(c,raw,send(c,raw).json()["token"]).raise_for_status()
+    bank = account(c)
+    old = imported(c,bank,"02/27/2024,Old check,-10")
+    c.post(old+"/historical-expense",json=dict(category="Payroll", revision=0)).raise_for_status()
+    later = imported(c,bank,"03/04/2024,New check,-45")
+    c.post(later,json=dict(decision="Payroll")).raise_for_status()
+    report = c.get(RESULT+"&yearly=true&details=true").json()
+    assert report["items"][0]["transactions"][0]["description"]=="New check"
+    assert report["preview"]["items"][0]["transactions"]==[
+        dict(date="2024-02-27",description="Old check",account=bank,minor="1000")]
+    for basis in (report, report["preview"]):
+        assert sum(int(t["minor"]) for i in basis["items"] for t in i["transactions"])==int(basis["expenses"])

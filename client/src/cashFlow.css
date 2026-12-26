@@ -1,0 +1,70 @@
+.cash-flow > p {
+  margin: 0 0 12px;
+}
+.cash-flow .metrics section:last-child {
+  background: #edf5ff;
+  color: #093e73;
+}
+.flow-panel {
+  margin-bottom: var(--gap);
+}
+.flow-panel h2 {
+  margin: 0 0 10px;
+}
+.flow-panel table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.flow-panel :is(td, th) {
+  padding: 10px 8px;
+  text-align: right;
+  border-top: 1px solid var(--edge);
+}
+.flow-panel th:first-child {
+  text-align: left;
+}
+.flow-panel thead {
+  color: #455b74;
+  background: #f7f9fc;
+}
+.flow-panel td:last-child {
+  font-weight: 650;
+}
+.flow-panel th span {
+  display: block;
+  font-size: 12px;
+  color: #455b74;
+  font-weight: 400;
+}
+.flow-panel td {
+  white-space: nowrap;
+}
+@media (max-width: 780px) {
+  .flow-panel thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+  .flow-panel :is(table, tbody, tr, th) {
+    display: block;
+  }
+  .flow-panel tbody th {
+    background: #f7f9fc;
+  }
+  .flow-panel td {
+    display: flex;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 6px 8px;
+    border: 0;
+  }
+  .flow-panel td::before {
+    content: attr(data-label);
+    color: #455b74;
+    text-align: left;
+    white-space: normal;
+  }
+}

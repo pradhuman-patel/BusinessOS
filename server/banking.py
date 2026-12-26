@@ -5,8 +5,8 @@ from datetime import date, datetime
 from typing import Literal
 
 from babel.numbers import get_currency_precision
-from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, ConfigDict
+from fastapi import APIRouter, HTTPException, Response
+from pydantic import BaseModel, ConfigDict, Field
 
 import bank_balances
 import loans
@@ -15,6 +15,7 @@ import transfers
 import owners
 import expenses
 import refunds
+import settlements
 from ledger import Ledger, Line, Entry, Posting, MAX_UNITS
 from openings import latest, today
 
@@ -37,6 +38,10 @@ CREATE TABLE IF NOT EXISTS duplicate_review(
  PRIMARY KEY(batch,position,revision),
  FOREIGN KEY(batch,position) REFERENCES bank_row(batch,position),
  FOREIGN KEY(original_batch,original_position) REFERENCES bank_row(batch,position)
+);
+CREATE TABLE IF NOT EXISTS purchase_detail(
+ batch TEXT NOT NULL, position INTEGER NOT NULL, split TEXT, receipt BLOB, mime TEXT,
+ PRIMARY KEY(batch,position), FOREIGN KEY(batch,position) REFERENCES bank_row(batch,position)
 );
 CREATE TABLE IF NOT EXISTS bank_action(
  batch TEXT NOT NULL, position INTEGER NOT NULL, decision TEXT NOT NULL,
@@ -253,10 +258,18 @@ def existing(db, hotel, account=None):
                     row["status"] = "Duplicate" if review["choice"] == "duplicate" else "Pending"
         if row["status"] not in ("Duplicate", "Reversed", "Possible duplicate"):
             originals.setdefault(key, (row["batch"], row["position"]))
+    extra = {(r["batch"],r["position"]):r for r in db.execute("""SELECT d.batch,d.position,d.split,d.mime
+        FROM purchase_detail d JOIN source_batch b ON d.batch=b.id WHERE b.hotel_id=?""",(hotel,))}
+    for r in results:
+        detail=extra.get((r["batch"],r["position"]))
+        if detail:
+            r.update(split=json.loads(detail["split"]) if detail["split"] else None, receipt=bool(detail["mime"]))
     transfers.attach(db, hotel, results)
     owners.attach(db, hotel, results)
     expenses.attach(db, hotel, results)
     refunds.attach(db,hotel,results)
+    settlements.attach(db,hotel,results)
+    loans.posted(db,hotel,results)
     # Refresh suggestions for older imports without changing their source data.
     for r in results:
         if r["status"]=="Pending" and r["suggestion"]=="Uncategorized":
@@ -294,6 +307,8 @@ def banking(database, path, start=None):
                     transfers.flag_historical(db,profile,rows)
                 openings=latest(db,hotel)
                 for r in rows:
+                    if start is None and r["status"]=="Pending" and settlements.provider(r):
+                        r["processor"] = settlements.provider(r)
                     opening=openings.get(r["account_id"])
                     if start is None and expenses.eligible(r,opening,profile):
                         r["expense_label"] = True
@@ -333,6 +348,31 @@ def banking(database, path, start=None):
         return expenses.CATEGORIES
 
     if start is None:
+        def settlement_row(db, hotel, batch, position):
+            _, profile = context(db,hotel,batch)
+            rows = existing(db,hotel)
+            loans.match(db,hotel,rows)
+            row = next((r for r in rows if (r["batch"],r["position"])==(batch,position)),None)
+            if (not row or row["currency"]!=profile["currency"] or row.get("loan_review")
+                    or row["posted"]>today(profile).isoformat()):
+                raise HTTPException(409,"Deposit unavailable.")
+            return row
+
+        @router.get("/{batch}/row/{position}/settlement")
+        def settlement_options(batch:str, position:int):
+            with database() as (db,hotel):
+                return settlements.reports(db,hotel,settlement_row(db,hotel,batch,position))
+
+        @router.post("/{batch}/row/{position}/settlement")
+        def reconcile(batch:str, position:int, evidence:settlements.Evidence):
+            with database(True) as (db,hotel):
+                return settlements.save(db,hotel,settlement_row(db,hotel,batch,position),evidence)
+
+        @router.post("/settlements/{uid}/undo")
+        def unlink(uid:str):
+            with database(True) as (db,hotel):
+                return settlements.undo(db,hotel,uid)
+
         @router.post("/{batch}/row/{position}/historical-expense")
         def expense_label(batch:str,position:int,request:expenses.Label):
             with database(True) as (db,hotel):
@@ -395,6 +435,8 @@ def banking(database, path, start=None):
                     review.original_batch, review.original_position):
                 raise HTTPException(409, "This pair is no longer available. Refresh activity.")
             refunds.guard(db,batch,position)
+            settlements.guard(db,batch,position)
+            loans.guard(db,batch,position)
             if row.get("expense_id"):
                 raise HTTPException(409,"Undo the historical classification first.")
             if row.get("owner_id"):
@@ -453,6 +495,17 @@ def banking(database, path, start=None):
             earlier=sum(bool(r.get("posted")) and r["posted"]<opening["as_of"] for r in rows) if opening else 0
             return dict(rows=rows,running=running,currency=profile["currency"],historical=earlier)
 
+    @router.get("/{batch}/row/{position}/receipt")
+    def purchase_receipt(batch:str,position:int):
+        with database() as (db,hotel):
+            r=db.execute("""SELECT d.receipt,d.mime FROM purchase_detail d JOIN source_batch b ON b.id=d.batch
+                WHERE b.hotel_id=? AND d.batch=? AND d.position=?""",(hotel,batch,position)).fetchone()
+            if not r or not r["receipt"]:
+                raise HTTPException(404,"Receipt unavailable.")
+            return Response(r["receipt"],media_type=r["mime"],headers={
+                "Content-Disposition":"attachment; filename=receipt."+r["mime"].split("/")[1],
+                "X-Content-Type-Options":"nosniff","Cache-Control":"no-store"})
+
     @router.post("/{batch}/row/{position}")
     def review(batch:str, position:int, approval:Approval):
         with database(True) as (db,hotel):
@@ -464,7 +517,14 @@ def banking(database, path, start=None):
     return router
 
 
+class Split(BaseModel):
+    category: expenses.Category
+    amount: str
+
+
 class Approval(BaseModel):
+    split: Split | None = None
+    receipt: str | None = Field(default=None,max_length=4000000)
     decision: expenses.Category | expenses.Equipment | expenses.SalesTax | Literal["Deposit clearing","Reverse"]
     distinct: bool = False
     pending_id: str | None = None
@@ -472,7 +532,9 @@ class Approval(BaseModel):
 
 def post_review(db, ledger, hotel, batch, position, request):
     source,profile=context(db,hotel,batch)
+    loans.guard(db,batch,position)
     refunds.guard(db,batch,position)
+    settlements.guard(db,batch,position)
     result=db.execute("""SELECT r.data,m.currency FROM bank_row r JOIN bank_run m ON m.batch=r.batch
         WHERE r.batch=? AND position=?""",(batch,position)).fetchone()
     if not result:
@@ -495,7 +557,11 @@ def post_review(db, ledger, hotel, batch, position, request):
     actions=dict(db.execute("SELECT decision,entry FROM bank_action WHERE batch=? AND position=?",
                             (batch,position)))
     decision=request.decision
+    if (request.split or request.receipt) and decision not in expenses.CATEGORIES:
+        raise HTTPException(409,"Choose an operating expense for a purchase split or receipt.")
     if decision in actions:
+        if request.split or request.receipt:
+            raise HTTPException(409,"Purchase already recorded. Refresh to view details.")
         return actions[decision]
     account=source["account_id"]
     opening=latest(db,hotel).get(account)
@@ -544,9 +610,23 @@ def post_review(db, ledger, hotel, batch, position, request):
         else:
             contra="deposit-clearing" if value>0 else "expense:"+decision
             ledger.register_in(db,hotel,contra,"liability" if value>0 else "expense")
-        entry=ledger.post_in(db,profile,Entry(**meta,lines=[
-            Line(code="financial:"+account,side="debit" if value>0 else "credit",units=abs(value)),
-            Line(code=contra,side="credit" if value>0 else "debit",units=abs(value))]))
+        lines=[Line(code="financial:"+account,side="debit" if value>0 else "credit",units=abs(value))]
+        remaining=abs(value)
+        split=None
+        if request.split:
+            amount=minor(request.split.amount,get_currency_precision(profile["currency"]))
+            if request.split.category==decision or not 0 < amount < remaining:
+                raise ValueError("Choose another category and an amount smaller than the purchase.")
+            remaining-=amount
+            code="expense:"+request.split.category
+            ledger.register_in(db,hotel,code,"expense")
+            lines.append(Line(code=code,side="debit",units=amount))
+            split=json.dumps({decision:str(remaining),request.split.category:str(amount)})
+        if request.receipt or split:
+            raw,mime=expenses.receipt(request.receipt) if request.receipt else (None,None)
+            db.execute("INSERT INTO purchase_detail VALUES (?,?,?,?,?)",(batch,position,split,raw,mime))
+        lines.append(Line(code=contra,side="credit" if value>0 else "debit",units=remaining))
+        entry=ledger.post_in(db,profile,Entry(**meta,lines=lines))
     db.execute("INSERT INTO bank_action(batch,position,decision,entry) VALUES (?,?,?,?)",
                (batch,position,decision,entry))
     return entry

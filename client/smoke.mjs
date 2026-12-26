@@ -604,9 +604,21 @@ with sqlite3.connect(sys.argv[1]) as db:
   await click("Yearly");
   await page.locator(".metrics").getByText("$55.00").waitFor();
   await page.locator(".metrics").getByText("$52.00").waitFor();
-  await page.locator(".expense-summary summary").click();
-  await page.getByText("Breakfast & food · Credit card").waitFor();
-  await page.getByText("Payroll · Bank").waitFor();
+  await click("Expenses & Profit");
+  await page.locator(".profit-net").getByText("$52.00").waitFor();
+  await page.getByText("48.60%").waitFor();
+  for (const [category,description,accountName,amount] of [["Breakfast & food","Hotel groceries","Hotel card","$25.00"],["Payroll","Check 215","Operating","$30.00"]]) {
+    const group = page.locator(".expense-summary details").filter({hasText:category});
+    await group.locator("summary").click();
+    const line = group.locator("tbody tr").filter({hasText:description});
+    await line.waitFor();
+    assert.deepEqual(await line.locator("td").allTextContents(),["2026-01-03",description,accountName,amount]);
+    await fits();
+  }
+  await click("Monthly");
+  await page.getByRole("heading",{name:"Profit calculation"}).waitFor();
+  await click("Yearly");
+  await page.locator(".profit-net").getByText("$52.00").waitFor();
   await fits();
   await click("Transactions");
   await click("Activity");
@@ -664,6 +676,74 @@ with sqlite3.connect(sys.argv[1]) as db:
   await click("Undo match");
   await click("Confirm undo");
   await page.getByText(/Historical match undone/).waitFor();
+  const bankDay = new Intl.DateTimeFormat("sv-SE", {timeZone:"America/Chicago"}).format(new Date());
+  await click("Upload");
+  await page.setInputFiles("input[type=file]", {
+    name: "settlement.csv", mimeType: "text/csv",
+    buffer: Buffer.from("Date,Description,Amount\n"+bankDay+",Merchant Service MERCH DEP,195.00"),
+  });
+  await page.selectOption("select[name=source]", "Bank");
+  await page.selectOption("select[name=account_id]", { label: "Operating" });
+  await page.fill("input[name=source_date]", bankDay);
+  await click("Preview document");
+  await click("Approve import");
+  await entry("settlement.csv");
+  await click("Process transactions");
+  await click("Preview transactions");
+  await click("Save to activity");
+  await page.getByLabel("Activity status").selectOption("settlement-review");
+  await page.locator(".activity-row").filter({hasText:"MERCH DEP"}).click();
+  await page.getByLabel("Business date").selectOption({index:1});
+  await page.getByLabel(/sphStatistics.pdf.*available/).fill("200");
+  await page.getByLabel("Fees withheld").fill("5");
+  await page.getByLabel("Processor payout reference").fill("Synthetic payout");
+  assert(await page.getByText("Confirm settlement").isDisabled());
+  await page.getByLabel(/I verified these amounts/).check();
+  await fits();
+  await click("Confirm settlement");
+  await page.getByText(/Settlement linked/).waitFor();
+  await click("Review history");
+  await page.locator(".audit .activity-row").filter({hasText:"MERCH DEP"}).first().click();
+  await page.getByText("Synthetic payout").waitFor();
+  await click("Undo decision");
+  await click("Confirm undo");
+  await page.getByText(/Settlement undone. Financial totals unchanged/).waitFor();
+  console.log("Merchant reconciliation and undo passed");
+  await click("Total Cash Flow");
+  await page.getByRole("table",{name:"Checking accounts"}).waitFor();
+  await page.getByRole("table",{name:"Monthly breakdown"}).waitFor();
+  assert.equal(await page.locator(".cash-flow .metrics strong").count(),4);
+  await fits();
+  await click("Monthly");
+  await page.getByRole("table",{name:"Checking accounts"}).waitFor();
+  assert.equal(await page.getByRole("table",{name:"Monthly breakdown"}).count(),0);
+  await fits();
+  console.log("Checking cash flow views passed");
+  await click("Hotel Desk");
+  await page.getByRole("heading",{name:"Daily checklist"}).waitFor();
+  await fits();
+  await click("Settle deposits");
+  await page.getByLabel("Payout statement").setInputFiles({
+    name:"processor.csv",mimeType:"text/csv",buffer:Buffer.from(
+      "reference,processor,deposit_date,business_date,gross,fee\nTEST,Merchant Service,"+bankDay+","+bankDay+",200,5")
+  });
+  await click("Preview matches");
+  await page.getByText(/1 ready/).waitFor();
+  await fits();
+  await click("Confirm 1 matches");
+  await page.getByText(/1 payouts linked/).waitFor();
+  await click("Month end");
+  await page.getByText("Export posted results").waitFor();
+  await fits();
+  await click("Check balances");
+  await page.getByLabel("Closing balance or count").fill("123.45");
+  await page.getByLabel("Reference or description").fill("Synthetic check");
+  await click("Save check");
+  await page.getByText(/Balance check saved/).waitFor();
+  await click("History");
+  await page.getByText(/Statement check/).first().waitFor();
+  await fits();
+  console.log("Hotel desk, bulk payout review and balance check passed");
   console.log("Internal Transfer category and combined checks passed");
   console.log("Checking and card expenses and preliminary profit passed");
   console.log("Monthly and yearly dashboard checks passed");

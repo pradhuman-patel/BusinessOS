@@ -76,7 +76,7 @@ export function LoanReport({
       )}
       <p>
         {active
-          ? "The latest approved CSV supplies the loan balance. Bank matches do not create ledger entries."
+          ? "The latest approved CSV supplies the loan balance. Review current bank matches in Hotel Desk before posting."
           : "This report is excluded from balance synchronization and bank matching."}
         {active && report.matched != null && (
           <>
